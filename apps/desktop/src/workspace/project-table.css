@@ -1,0 +1,25 @@
+.pt-table .pt-classification {
+  display:grid;
+  gap:2px;
+}
+.pt-table .pt-classification .tt-editable-cell:not(.is-editing) {
+  min-height:23px;
+  padding-block:0;
+}
+.pt-table .pt-priority {
+  color:#52647b;
+  white-space:nowrap;
+}
+.pt-table .tt-draft-row .pt-description-input {
+  min-height:42px;
+  resize:vertical;
+}
+@container workspace-table (max-width:690px) {
+  .pt-table thead th {
+    font-size:12px;
+    padding-inline:3px;
+  }
+  .pt-table .pt-name {
+    gap:4px;
+  }
+}

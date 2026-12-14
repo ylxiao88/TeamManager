@@ -1,0 +1,47 @@
+:root { font-family: Inter, "Microsoft YaHei", sans-serif; color: #1d2939; background: #f5f7fb; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 360px; min-height: 100vh; }
+#root { min-height: 100vh; }
+.app-shell { min-height: 100vh; background: #f5f7fb; }
+.app-sider { background: #fff !important; border-right: 1px solid #e9edf3; padding: 18px 12px; position: sticky; top: 0; height: 100vh; height: 100dvh; align-self: flex-start; overflow-y: auto; }
+.brand { display:flex; align-items:center; gap: 10px; font-size: 17px; font-weight: 700; padding: 8px 10px 28px; color: #182230; }
+.brand-mark { width: 34px; height: 34px; border-radius: 11px; display:inline-flex; justify-content:center; align-items:center; color:#fff; background:linear-gradient(135deg,#498bff,#2e63dc); font-weight:700; font-size:13px; box-shadow:0 5px 12px #3478f633; }
+.app-sider .ant-menu { border-inline-end: 0 !important; background: transparent; }
+.app-sider .ant-menu-item { height: 42px; line-height: 42px; margin-inline: 0; width:100%; color:#526074; }
+.menu-icon { display:inline-flex; width:18px; justify-content:center; font-size:17px; }
+.sider-footer { position:absolute; bottom:18px; left:22px; color:#98a2b3; font-size:12px; }
+.main-layout { min-width:0; background:#f5f7fb; }
+.topbar { height:64px; flex:none; background:#fff; border-bottom:1px solid #e9edf3; padding:0 30px; display:flex; align-items:center; gap:9px; }
+.mobile-nav { display:none; width:140px; }
+.topbar-caption { margin-left:12px; padding-left:12px; border-left:1px solid #e4e7ec; }
+.status-dot { width:7px; height:7px; border-radius:50%; background:#28b67a; margin-left:auto; }
+.content-area { width:100%; max-width:1440px; margin:0 auto; padding:28px 32px 24px; }
+.page-stack { display:flex; flex-direction:column; gap:18px; }
+.page-heading { display:flex; align-items:center; justify-content:space-between; gap:18px; }
+.page-heading .ant-typography-title { margin:0 0 4px; color:#182230; }
+.page-heading > div:first-child { min-width:0; }
+.surface-card { border:1px solid #e9edf3; box-shadow:0 2px 10px #34405408; }
+.surface-card .ant-card-head { border-bottom-color:#eef1f5; }
+.project-name { padding-inline:0; font-weight:600; }
+.progress-cell { max-width:180px; display:flex; align-items:center; gap:10px; }
+.progress-cell .ant-progress { min-width:78px; }
+.back-link { padding:0; margin-bottom:6px; }
+.inline-tag { margin-inline-start:8px; }
+.binding-cell { display:flex; flex-direction:column; gap:4px; }
+.table-note { margin-bottom:14px; }
+.address-chip { display:inline-block; margin:0 10px 6px 0; }
+.diagnostic-stages { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; padding:14px; border:1px solid #eef1f5; border-radius:8px; background:#fafbfc; }
+.diagnostic-stages > div { display:flex; flex-direction:column; gap:7px; }
+.workgroup-actions { margin-top:18px; }
+.workgroup-note.ant-typography { margin:14px 0 0; font-size:12px; }
+.connection-tools { background:#fff; }
+.connection-tools .ant-collapse-content-box { overflow-wrap:anywhere; }
+.connect-grid { display:grid; grid-template-columns:minmax(220px,1fr) minmax(220px,1fr) auto; align-items:end; gap:14px; }
+.connect-button { margin-bottom:24px; }
+.app-footer { background:transparent; text-align:center; color:#98a2b3; font-size:12px; padding:0 20px 18px; }
+.app-footer span { padding:0 7px; color:#c0c7d1; }
+.recovery-alert { margin-bottom:18px; }
+.info-loading { display:flex; gap:8px; align-items:center; margin-bottom:18px; }
+.browser-gate { min-height:100vh; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:24px; background:radial-gradient(ellipse at 50% 20%,#eaf1ff 0,transparent 48%),#f7f9fc; }
+.browser-gate .brand-mark { width:52px; height:52px; font-size:17px; margin-bottom:20px; }
+@media (max-width: 991px) { .mobile-nav { display:block; } .content-area { padding:20px 16px; } .topbar { padding:0 18px; } .page-heading { align-items:flex-start; flex-direction:column; } .page-heading > .ant-space { align-self:stretch; } .connect-grid { grid-template-columns:1fr; gap:0; } .connect-button { margin:0; } .diagnostic-stages { grid-template-columns:1fr; } }

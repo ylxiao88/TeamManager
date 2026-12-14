@@ -1,0 +1,33 @@
+services:
+  teammanager-nas:
+    image: nginx:stable-alpine
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "18766:18766"
+    tmpfs:
+      - /run/teammanager:exec,nosuid,nodev,size=32m,mode=0700
+    volumes:
+      - ./nas-service.tgz:/opt/teammanager/nas-service.tgz:ro
+      - ./secrets:/secrets:ro
+      - ./updates:/updates:ro
+      - backups:/backups
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        tar -xzf /opt/teammanager/nas-service.tgz -C /run/teammanager
+        chmod 0500 /run/teammanager/nas-service
+        exec /run/teammanager/nas-service serve
+    healthcheck:
+      test: ["CMD", "/run/teammanager/nas-service", "probe"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+volumes:
+  backups: {}

@@ -1,0 +1,55 @@
+.tm-deadline-reminders {
+  display: grid;
+  gap: 10px;
+  max-height: min(44vh, 360px);
+  overflow-y: auto;
+  padding-inline: 2px;
+}
+
+.tm-deadline-reminders section > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 5px 0;
+  font-size: 12px;
+}
+
+.tm-deadline-reminders [data-deadline-group="overdue"] > header {
+  color: #a64b40;
+}
+
+.tm-deadline-reminders [data-deadline-group="soon"] > header,
+.tm-personal-stats .tm-deadline-soon-count {
+  color: #88602b;
+}
+
+.tm-personal-task .tm-deadline-reminder-date {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+}
+
+.tm-deadline-reminder-date .tt-deadline {
+  min-width: 0;
+}
+
+.tm-deadline-reminder-date time {
+  color: #667085;
+}
+
+.tm-reminder-modal > section + section {
+  margin-top: 12px;
+}
+
+.tm-reminder-modal h3 {
+  margin: 5px 0 7px;
+  font-size: 13px;
+}
+
+.tm-deadline-empty {
+  margin: 0;
+}
+
+.task-tracking-table tr[data-reminder-target] > td {
+  box-shadow: inset 0 1px #8ab4ff, inset 0 -1px #8ab4ff;
+}

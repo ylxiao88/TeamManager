@@ -1,0 +1,12 @@
+import { call } from "./client";
+import type { Device, NetStatus } from "./types";
+export const getLocalDevice = () => call<Device>("get_local_device");
+export const listDevices = () => call<Device[]>("list_devices");
+export const registerPeerDevice = (deviceId: string, displayName: string) => call<void>("register_peer_device", { deviceId, displayName });
+export const bindDeviceMember = (deviceId: string, memberId: string | null) => call<void>("bind_device_member", { deviceId, memberId });
+export const setDeviceTrust = (deviceId: string, trustStatus: Device["trust_status"]) => call<void>("set_device_trust", { deviceId, trustStatus });
+export const getNetworkStatus = () => call<NetStatus>("get_network_status");
+export const startNetwork = () => call<NetStatus>("start_network");
+export const stopNetwork = () => call<NetStatus>("stop_network");
+export const connectToPeer = (deviceId: string, addr: string) => call<{ peer_device_id: string; peer_member_id: string; connected: boolean }>("connect_to_peer", { deviceId, addr });
+export const disconnectPeer = (deviceId: string) => call<void>("disconnect_peer", { deviceId });

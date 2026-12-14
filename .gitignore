@@ -1,0 +1,51 @@
+# Rust
+/target
+**/target/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# Sites source has its own plugin-managed Git repository and deployment history.
+/sites/teammanager/
+
+# Tauri
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# 本地数据库与备份（绝不入库：含真实成员数据）
+*.db
+*.db-wal
+*.db-shm
+*.db.corrupt.*
+docs/verification/runs/
+
+# 环境与编辑器
+.env
+.env.local
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+/output/
+.env.*
+!.env.example
+*.sqlite*
+*.db-*
+*.key
+*.p12
+*.pfx
+*.pem
+*.tmupdate
+*.tgz
+*.log
+*.exe
+*.deb
+*.zip
+**/public-profile.json
+**/nas-*.yaml
+**/secrets/
+**/backups/

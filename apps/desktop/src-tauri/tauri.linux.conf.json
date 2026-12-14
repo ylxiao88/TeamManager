@@ -1,0 +1,11 @@
+{
+  "productName": "TeamManager",
+  "bundle": {
+    "targets": ["deb"],
+    "linux": {
+      "deb": {
+        "depends": ["gnome-keyring", "pkexec", "xdg-utils"]
+      }
+    }
+  }
+}

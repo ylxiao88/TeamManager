@@ -1,0 +1,22 @@
+services:
+  workgroup:
+    image: nginx:stable-alpine
+    init: true
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /run/node:exec,nosuid,nodev,size=64m
+    volumes:
+      - ./resident.tgz:/opt/teammanager/resident.tgz:ro
+      - node-state:/state
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        tar -xzf /opt/teammanager/resident.tgz -C /run/node
+        exec /run/node/ld-linux-x86-64.so.2 --library-path /run/node /run/node/nas_node
+volumes:
+  node-state: {}

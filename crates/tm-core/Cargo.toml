@@ -1,0 +1,13 @@
+[package]
+name = "tm-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+data-encoding.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

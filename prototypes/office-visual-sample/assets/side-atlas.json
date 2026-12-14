@@ -1,0 +1,14 @@
+{
+  "tool": "built-in image_gen",
+  "asset": "characters-side.png",
+  "reference": "Six front-facing TeamManager prototype sprites arranged in this exact 3×2 order",
+  "avatarIds": [
+    "crooked-cat",
+    "blank-duck",
+    "awkward-axolotl",
+    "lazy-seal",
+    "toothy-hamster",
+    "three-eyed-fuzz"
+  ],
+  "prompt": "Edit reference into one production-ready hand-painted game sprite atlas. Keep exactly these six TeamManager mascots, exact colors and species, same 3 equal-width columns by 2 equal-height rows order and same cells. Every sprite is a standing RIGHT-facing SIDE VIEW (three-quarter right, muzzle and eye gaze clearly toward the right edge; body and paws turned, head wider toward right, natural profile eye nearest viewer larger). Row 1 left to right: ginger tabby with asymmetrical ears and crooked tooth; cream duck with broad amber beak; pink axolotl with coral branching frills. Row 2: sleepy cream gray spotted seal with small whiskers; ginger hamster with stuffed cheeks and two teeth; mint furry three-eyed monster with orange ears and wild tufts. Retain the recognizable warm watercolor paper grain, dark chocolate ink outline and exact mascot art style, big heads, short feet, anatomy and colors. Draw each centered with at least 12% transparent gutters, each full body completely inside its own grid cell. Single atlas, exactly 3 columns and 2 rows. Transparent alpha only outside bodies, no ground shadow, no panels, no text or grid lines. Usable for side-facing walk poses."
+}

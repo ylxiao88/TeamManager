@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>办公室 · 视觉样板</title>
+  <style>/* SAMPLE_STYLE */</style>
+</head>
+<body>
+  <header class="appbar"><div class="shell appbar-inner">
+    <strong class="brand"><span aria-hidden="true">T</span>TeamManager</strong>
+    <span class="crumb">办公室</span>
+  </div></header>
+  <main class="shell">
+    <div class="heading"><h1>办公室视觉样板</h1><p>逛逛咖啡角、看看同事在做什么，也可以去活动区开一局。</p></div>
+    <div class="layout">
+      <section class="card scene" aria-labelledby="scene-title">
+        <header class="scene-head"><h2 id="scene-title">共享工作间</h2><span>工位 · 会议区 · 咖啡角</span></header>
+        <div class="stage" id="stage">
+          <canvas id="room" width="1040" height="600" tabindex="0" aria-label="办公室互动场景" aria-describedby="hint"></canvas>
+          <div id="actor-menu" class="actor-menu" role="group" hidden>
+            <button class="button primary" type="button" data-action="greet">打招呼</button>
+            <button class="button" type="button" data-action="highfive">击掌</button>
+            <button class="button primary" type="button" data-action="wake" hidden>叫醒</button>
+            <button class="button" type="button" data-action="give">递物品</button>
+            <button class="button" type="button" data-action="tap">轻拍</button>
+            <button class="button" type="button" data-action="kick">踢一脚</button>
+            <button class="button close" id="menu-close" type="button" aria-label="关闭互动">×</button>
+          </div>
+          <div id="furniture-menu" class="actor-menu" role="group" hidden>
+            <button class="button primary" type="button" data-furniture-action="sit">坐下</button>
+            <button class="button" type="button" data-furniture-action="take">拿起</button>
+            <button class="button close" id="furniture-close" type="button" aria-label="关闭物品菜单">×</button>
+          </div>
+        </div>
+        <div class="scene-foot">
+          <p id="hint" role="status">正在加载角色素材…</p>
+          <div class="pickup-tools">
+            <button class="button" id="drink" type="button" hidden>喝咖啡</button>
+          </div>
+        </div>
+      </section>
+      <aside class="side">
+        <section class="card crew" aria-labelledby="crew-title">
+          <div class="crew-head"><h2 id="crew-title">在场角色</h2><span id="inventory">空手</span></div>
+          <div class="people" id="people"></div>
+          <div class="own-role"><strong id="own-role" aria-label="我的角色"></strong><button class="button" id="edit-bubbles" type="button" hidden>编辑角色弹窗</button></div>
+          <details class="observations">
+            <summary>角色观察</summary>
+            <p id="recent-event"></p>
+            <p id="evolution-reason"></p>
+            <ul id="evolution-record" aria-label="近期经历"></ul>
+            <ul id="growth-list">
+              <li id="growth-bond"></li>
+              <li id="growth-practice"></li>
+              <li id="growth-seat"></li>
+            </ul>
+          </details>
+        </section>
+        <section class="card bowling-card" aria-labelledby="bowl-title">
+          <header class="crew-head"><h2 id="bowl-title">办公室保龄球</h2><output id="bowl-score">0 / 3</output></header>
+          <p id="bowl-status" role="status">选玩法后，有人在球道等你。</p>
+          <div class="bowl-buttons">
+            <button class="button primary" id="bowl-chair" type="button" disabled>推椅子</button>
+            <button class="button primary" id="bowl-actor" type="button" disabled>推角色</button>
+            <button class="button" id="bowl-exit" type="button" hidden>退出</button>
+          </div>
+          <p id="bowl-lineup"></p>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <dialog class="bubble-editor" id="bubble-editor" aria-labelledby="bubble-editor-title">
+    <form id="bubble-form">
+      <h2 id="bubble-editor-title">编辑角色弹窗</h2>
+      <label>情景<select id="bubble-event">
+        <option value="routine">日常想法</option>
+        <option value="greet">打招呼</option>
+        <option value="highfive">击掌</option>
+        <option value="give">递物品</option>
+        <option value="tap">轻拍</option>
+        <option value="kick">踢一脚</option>
+        <option value="wake">叫醒</option>
+      </select></label>
+      <p class="bubble-help">有自定义语句时随机选一句。留空时使用系统默认。</p>
+      <div class="bubble-fields">
+        <section class="bubble-channel" data-channel="start" aria-labelledby="bubble-start-title">
+          <div class="bubble-channel-head"><h3 id="bubble-start-title">发起时</h3><button class="button bubble-add" type="button">＋ 添加一句</button></div>
+          <div class="bubble-default"><strong>系统默认</strong><ul></ul></div>
+          <div class="bubble-lines"></div>
+        </section>
+        <section class="bubble-channel" data-channel="reply" aria-labelledby="bubble-reply-title">
+          <div class="bubble-channel-head"><h3 id="bubble-reply-title">回应时</h3><button class="button bubble-add" type="button">＋ 添加一句</button></div>
+          <div class="bubble-default"><strong>系统默认</strong><ul></ul></div>
+          <div class="bubble-lines"></div>
+        </section>
+      </div>
+      <div class="bubble-editor-actions">
+        <button class="button" type="button" id="bubble-cancel">取消</button>
+        <button class="button primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <script>/* SAMPLE_SCRIPT */</script>
+</body>
+</html>

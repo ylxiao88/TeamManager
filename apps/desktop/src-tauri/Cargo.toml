@@ -1,0 +1,60 @@
+[package]
+name = "tm-desktop"
+version = "0.2.48"
+description = "工业AI团队工作台"
+edition.workspace = true
+publish = false
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+dirs = "6"
+boa_engine = { version = "=0.21.1", default-features = false }
+tauri.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tm-core.workspace = true
+tm-storage.workspace = true
+tm-identity.workspace = true
+tm-app.workspace = true
+tm-net.workspace = true
+tm-workgroup.workspace = true
+tokio = { workspace = true, features = ["fs", "process"] }
+tokio-util = { version = "0.7", features = ["io"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+keyring.workspace = true
+rusqlite.workspace = true
+fs2.workspace = true
+time.workspace = true
+zeroize = { workspace = true, features = ["serde"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+sha2 = "0.10"
+semver = "1"
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[dev-dependencies]
+tm-identity = { workspace = true, features = ["test-support"] }
+tm-workgroup = { workspace = true, features = ["test-support"] }
+
+[features]
+installed-preview = []
+custom-protocol = ["tauri/custom-protocol"]
+acceptance = ["tm-identity/test-support", "tm-workgroup/test-support"]
+
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>办公室 · TeamManager</title>
+  <style>/* WORKSHOP_STYLE */</style>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="app-bar-inner">
+      <div class="brand"><span class="brand-icon" aria-hidden="true">T</span><strong>TeamManager</strong></div>
+      <span class="breadcrumb">办公室</span>
+      <button id="reset" class="button" type="button" disabled>重置场景</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <header class="titlebar">
+      <h1>办公室</h1>
+      <p>走动、和同事互动，或把办公道具扔出去解压。</p>
+    </header>
+    <div class="office-layout">
+      <section class="card scene" aria-label="办公室场景">
+        <div class="card-heading"><h2>团队工区</h2><span class="presence" id="population"></span></div>
+        <div class="stage">
+          <canvas id="room" width="1040" height="606" tabindex="0" aria-label="办公室游戏场景" aria-describedby="controls action-hint"></canvas>
+          <div id="social" class="actor-menu" role="group" hidden>
+            <button class="button primary" type="button" data-social="greet">打招呼</button>
+            <button class="button" type="button" data-social="high-five">击掌</button>
+            <button class="button" type="button" data-social="tap">轻拍</button>
+            <button class="button actor-menu-close" id="close-social" type="button" aria-label="关闭互动">×</button>
+          </div>
+        </div>
+        <div class="scene-actions">
+          <p id="action-hint" role="status"></p>
+          <div class="tool-buttons">
+            <button class="button primary" id="aim" type="button" disabled>投掷</button>
+            <button class="button" id="drop" type="button" disabled>放下</button>
+          </div>
+        </div>
+        <p id="controls" class="controls">手持道具时，双击空地投掷，双击自己放下。</p>
+      </section>
+      <aside class="side-panel" aria-label="角色和道具">
+        <section class="card panel profile-card">
+          <h2>我的角色</h2>
+          <div class="profile"><img id="portrait" alt=""><div><strong id="user-name"></strong><span id="character-name"></span></div></div>
+          <div class="profile-actions">
+            <button id="choose" class="button" type="button" disabled>切换形象</button>
+            <button id="rename" class="button" type="button" disabled>修改用户名</button>
+          </div>
+        </section>
+        <section class="card panel kit">
+          <h2>解压道具</h2>
+          <div class="kit-item"><canvas id="item-icon" width="76" height="76" aria-hidden="true"></canvas><div><strong id="held-name">空手</strong><span id="held-detail">点击道具拾取</span></div></div>
+          <div class="kit-total"><span>已投掷</span><output id="throw-count">0</output></div>
+        </section>
+        <section class="card panel bowling" aria-labelledby="bowling-title">
+          <div class="bowling-heading">
+            <div><h2 id="bowling-title">办公椅保龄球</h2><p id="bowling-note" role="status">单击玩法即可开局。</p></div>
+            <output id="bowling-score" aria-label="保龄球命中数">0 / 3</output>
+          </div>
+          <div class="bowling-mode" role="group" aria-label="开始一轮保龄球">
+            <button class="button primary" id="bowl-mode-chair" type="button" disabled>推椅子</button>
+            <button class="button primary" id="bowl-mode-actor" type="button" disabled>推角色</button>
+            <button class="button" id="bowl-exit" type="button" hidden>退出一轮</button>
+          </div>
+          <div class="bowling-lineup">
+            <span id="bowl-lineup-names"></span>
+            <button class="button" id="bowl-choose" type="button">选角色</button>
+          </div>
+        </section>
+      </aside>
+    </div>
+    <dialog id="roster" aria-labelledby="roster-title">
+      <div class="dialog-heading"><h2 id="roster-title">切换形象</h2><button id="close-roster" class="button" type="button">关闭</button></div>
+      <div id="roster-grid"></div>
+    </dialog>
+    <dialog id="bowl-roster" aria-labelledby="bowl-roster-title">
+      <div class="dialog-heading">
+        <div><h2 id="bowl-roster-title">选择滚球角色</h2><p class="roster-description">点选即生效，按选择顺序上场，每轮最多 3 位。</p></div>
+        <button id="bowl-roster-close" class="button" type="button">关闭</button>
+      </div>
+      <div class="roster-grid" id="bowl-roster-grid"></div>
+      <div class="bowl-roster-footer">
+        <div class="bowl-selection"><output id="bowl-roster-count"></output><button id="bowl-roster-clear" class="button" type="button">清空</button></div>
+      </div>
+    </dialog>
+    <dialog id="identity" aria-labelledby="identity-title">
+      <form id="identity-form">
+        <div class="dialog-heading"><h2 id="identity-title">修改用户名</h2></div>
+        <label class="identity-field">用户名<input id="identity-name" type="text" maxlength="16" required autocomplete="off"></label>
+        <div class="social-actions identity-actions">
+          <button class="button" id="close-identity" type="button">取消</button>
+          <button class="button primary" type="submit">保存</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+  <script>/* WORKSHOP_SCRIPT */</script>
+</body>
+</html>

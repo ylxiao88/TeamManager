@@ -1,0 +1,72 @@
+x-runtime: &runtime
+  image: nginx:stable-alpine
+  pull_policy: never
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /run/teammanager:exec,nosuid,nodev,size=64m,mode=0700
+  entrypoint: ["/bin/sh", "-ec"]
+
+services:
+  provision:
+    <<: *runtime
+    network_mode: none
+    volumes:
+      - ./bundle.tgz:/opt/teammanager/bundle.tgz:ro
+      - ./nas-secrets:/provision/secrets
+      - ./nas-private:/provision/private
+      - ./nas-updates:/provision/updates
+      - acceptance-private:/acceptance
+    command:
+      - |
+        umask 077
+        tar -xzf /opt/teammanager/bundle.tgz -C /run/teammanager
+        exec /bin/sh /run/teammanager/provision.sh
+
+  teammanager-nas:
+    <<: *runtime
+    depends_on:
+      provision:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+    ports:
+      - "18766:18766"
+    volumes:
+      - ./bundle.tgz:/opt/teammanager/bundle.tgz:ro
+      - ./nas-secrets:/secrets:ro
+      - ./nas-updates:/updates:ro
+      - backups:/backups
+    command:
+      - |
+        umask 077
+        tar -xzf /opt/teammanager/bundle.tgz -C /run/teammanager nas-service
+        chmod 0500 /run/teammanager/nas-service
+        exec /run/teammanager/nas-service serve --secrets /secrets/config
+    healthcheck:
+      test: ["CMD", "/run/teammanager/nas-service", "probe", "--certificate", "/secrets/config/tls.crt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  acceptance:
+    <<: *runtime
+    depends_on:
+      teammanager-nas:
+        condition: service_healthy
+    network_mode: service:teammanager-nas
+    volumes:
+      - ./bundle.tgz:/opt/teammanager/bundle.tgz:ro
+      - acceptance-private:/acceptance
+      - backups:/backups:ro
+    command:
+      - |
+        umask 077
+        tar -xzf /opt/teammanager/bundle.tgz -C /run/teammanager
+        exec /bin/sh /run/teammanager/acceptance.sh
+
+volumes:
+  acceptance-private: {}
+  backups: {}

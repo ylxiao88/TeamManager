@@ -1,0 +1,21 @@
+[package]
+name = "tm-identity"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+ed25519-dalek.workspace = true
+getrandom.workspace = true
+zeroize.workspace = true
+serde.workspace = true
+keyring.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[features]
+# 暴露 `MemoryKeyProvider` 等测试替身。
+# 用 feature 而非 cfg(test)：其它 crate 的集成测试编译本 crate 时
+# 不带 cfg(test)，只能通过 feature 拿到测试替身。
+test-support = []

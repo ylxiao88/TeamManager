@@ -1,0 +1,31 @@
+services:
+  teammanager-direct:
+    image: nginx:stable-alpine
+    pull_policy: never
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TM_NAS_HTTPS_BACKEND: "${TM_NAS_HTTPS_BACKEND:?set the NAS LAN IP and TCP port 18766}"
+      TM_NAS_SIGNALS: "${TM_NAS_SIGNALS:-0}"
+      TM_NAS_PORT: "${TM_NAS_PORT:-18765}"
+    tmpfs:
+      - /run/teammanager:exec,nosuid,nodev,size=64m,mode=0700
+    volumes:
+      - ./nas-direct.tgz:/opt/teammanager/nas-direct.tgz:ro
+      - ./peers.json:/config/peers.json:ro
+      - nas-direct-state:/state
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        cd /run/teammanager
+        tar -xzf /opt/teammanager/nas-direct.tgz
+        sha256sum -c SHA256SUMS
+        exec ./ld-linux-x86-64.so.2 --library-path . ./nas_direct
+
+volumes:
+  nas-direct-state: {}

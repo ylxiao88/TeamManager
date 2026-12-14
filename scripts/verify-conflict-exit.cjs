@@ -1,0 +1,152 @@
+const {start,close,children,clients,click,input,runDir,until,assert,delay,binarySha256}=require('./desktop-acceptance-harness.cjs');
+let app;
+(async()=>{
+  app=await start('refresh',20547);
+  const offline=process.argv.includes('--member');
+  const admin=app.cdp;
+  const member=offline?await start('B',20548):null;
+  const c=member?.cdp??admin;
+  const wait=(expr,label)=>until(()=>c.evaluate(expr),label,15000);
+  const db=async()=> (await admin.invoke('get_shared_workspace')).snapshot;
+  const info=await c.invoke('get_app_info');
+  assert.equal(info.version,'0.2.47.beta1');
+  assert.equal(info.test_data,true);
+  console.log(runDir,binarySha256,info.version);
+  await admin.invoke('create_workgroup',{name:'刷新与关闭验证',port:48647});
+  if(member){
+    const {key}=await admin.invoke('get_workgroup_invitation');
+    await c.invoke('join_workgroup',{key,port:48648});
+  }
+  let snapshot=await admin.invoke('initialize_shared_workspace',{copyLocalProjects:false});
+  const edit=async(action,payload)=>{snapshot=await admin.invoke('edit_shared_workspace',{revision:snapshot.revision,action,payload});};
+  await edit('save_person',{name:'测试员',role:'研发',department:'测试',email:'',active:true});
+  const ownerId=snapshot.data.people[0].id;
+  await edit('bind_device_person',{deviceId:(await c.invoke('get_local_device')).device_id,personId:ownerId});
+  await edit('save_project',{name:'交互测试',code:'QA',ownerId,memberIds:[],description:'',status:'active',priority:'medium',startDate:'',dueDate:'',budget:123});
+  const projectId=snapshot.data.projects[0].id;
+  const task={title:'刷新任务',projectId,ownerId,description:'初始文本',executionNote:'初始进展',startDate:'',dueDate:'',collaboratorIds:[],status:'in_progress',priority:'medium',progress:20,milestone:false,dependencyIds:[]};
+  await edit('save_task',task);
+  const id=snapshot.data.tasks[0].id;
+  const nav="[...document.querySelectorAll('.tm-nav-name')].find(e=>e.textContent==='任务跟踪')?.closest('button')";
+  await wait('!!('+nav+')&&!('+nav+').disabled','nav');
+  await c.evaluate('('+nav+').click()');
+  const cell='[aria-label="编辑执行情况：刷新任务"]';
+  const editor='.tt-cell-editor textarea';
+  const present=sel=>'!!document.querySelector('+JSON.stringify(sel)+')';
+  const value=()=>c.evaluate("document.querySelector('.tt-cell-editor textarea')?.value");
+  const open=async text=>{
+    await wait(present(cell),'execution cell');
+    await c.evaluate('document.querySelector('+JSON.stringify(cell)+').dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))');
+    await wait(present(editor),'textarea');
+    await input(c,editor,text);
+    await delay(150);
+  };
+  const save=async()=>{await c.evaluate("document.querySelector('.tt-cell-editor').requestSubmit()");};
+  const competing=async note=>{snapshot=await db();await edit('save_task',{...task,id,executionNote:note})};
+  const conflict=async()=>{
+    await open('保留我的文字');
+    await competing('另一条进展');
+    await save();
+    await wait("document.body.innerText.includes('同一字段已被修改')",'comparison');
+    await competing('最新进展');
+    await click(c,'保留我的');
+    await wait("document.body.innerText.includes('立即刷新')",'second conflict');
+    await delay(500);
+    assert.equal(await value(),'保留我的文字');
+    assert.equal((await db()).data.tasks[0].executionNote,'最新进展');
+    console.log('PASS rejected stale overwrite, textarea retained');
+  };
+  if(member){
+    await open('离线提交的进展');
+    await edit('save_task',{...task,id,description:'其他人已更新说明'});
+    await until(async()=>{
+      const local=await c.invoke('read_workspace_sync');
+      return local.peerSync&&local.snapshot?.data.tasks[0]?.description==='其他人已更新说明';
+    },'member journal advanced while editing',30000);
+    await close(app);
+    await until(async()=>!(await c.invoke('get_workgroup_status')).devices.some(d=>d.role==='admin'&&d.connected),'administrator offline');
+    await save();
+    await wait("!document.querySelector('.tt-cell-editor')",'offline merged');
+    const local=await c.invoke('read_workspace_sync');
+    assert.equal(local.snapshot.data.tasks[0].description,'其他人已更新说明');
+    assert.equal(local.snapshot.data.tasks[0].executionNote,'离线提交的进展');
+    assert(local.edits.some(edit=>edit.own&&!edit.issue));
+    console.log('PASS offline member retried against current peer view and retained both edits');
+    await close(member);
+    return;
+  }
+  await conflict();
+  await click(c,'立即刷新');
+  await click(c,'返回编辑');
+  await delay(450);
+  assert.equal(await value(),'保留我的文字');
+  console.log('PASS refresh cancel keeps draft');
+  await click(c,'立即刷新');
+  await click(c,'放弃草稿并刷新');
+  await wait("!document.querySelector('.tt-cell-editor')&&!document.body.innerText.includes('立即刷新')&&document.body.innerText.includes('最新进展')",'refreshed');
+  await delay(500);
+  console.log('PASS refresh loads latest and releases editor');
+  await open('自动合并');
+  snapshot=await db();
+  await edit('save_task',{...task,id,executionNote:'最新进展',description:'其他成员修改说明'});
+  await save();
+  await wait("!document.querySelector('.tt-cell-editor')",'non-overlapping edits');
+  const merged=(await db()).data.tasks[0];
+  assert.equal(merged.description,'其他成员修改说明');
+  assert.equal(merged.executionNote,'自动合并');
+  console.log('PASS unrelated concurrent field preserved');
+  assert.equal((await db()).activities[0].cellChanges.find(x=>x.field==='executionNote').after,'自动合并');
+  await c.evaluate('document.querySelector('+JSON.stringify(cell)+').dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:116,clientY:180}))');
+  await wait("document.body.innerText.includes('单元格历史')",'history menu');
+  await click(c,'单元格历史');
+  await wait("document.body.innerText.includes('恢复修改前的值')",'cell timeline');
+  await click(c,'恢复修改前的值');
+  await delay(400);
+  await click(c,'确认恢复');
+  await until(async()=> (await db()).data.tasks[0].executionNote==='最新进展','cell restore');
+  assert.equal((await db()).data.tasks[0].description,'其他成员修改说明');
+  console.log('PASS context menu cell restore preserved concurrent description');
+  await delay(450);
+  await c.evaluate("document.querySelector('[aria-label=撤销]').click()");
+  await until(async()=> (await db()).data.tasks[0].executionNote==='自动合并','undo');
+  await c.evaluate("document.querySelector('[aria-label=重做]').click()");
+  await until(async()=> (await db()).data.tasks[0].executionNote==='最新进展','redo');
+  console.log('PASS undo and redo of cell restore');
+  async function choose(mine,team,label,expected){
+    await open(mine);
+    await competing(team);
+    await save();
+    await wait("document.body.innerText.includes('同一字段已被修改')",'choice comparison');
+    await click(c,label);
+    await delay(500);
+    if(label==='稍后处理'){
+      assert.equal(await value(),mine);
+      await save();
+      await wait("document.body.innerText.includes('同一字段已被修改')",'choice re-open');
+      await click(c,'保留我的');
+    }
+    await wait("!document.querySelector('.tt-cell-editor')",'choice committed');
+    assert.equal((await db()).data.tasks[0].executionNote,expected);
+    console.log('PASS '+label);
+  }
+  await choose('不采纳','采纳团队值','采用团队值','采纳团队值');
+  await choose('甲\n乙','同格异值','稍后处理','甲\n乙');
+  await choose('甲\n乙变','甲变\n乙','提交合并结果','甲变\n乙变');
+  await choose('保留输入','另一项','保留我的','保留输入');
+  await open('完全相同');
+  await competing('完全相同');
+  const revision=(await db()).revision;
+  await save();
+  await wait("!document.querySelector('.tt-cell-editor')",'same value');
+  assert.equal((await db()).revision,revision);
+  console.log('PASS identical value did not produce another edit');
+  await conflict();
+  await c.invoke('plugin:window|close',{label:'main'});
+  await until(()=>app.proc.exitCode!==null,'window exit');
+  assert.equal(app.proc.exitCode,0);
+  console.log('PASS native close saves draft and exits normally');
+})().catch(async error=>{
+  console.error(error);process.exitCode=1;
+  if(app&&app.proc.exitCode===null)console.log(await app.cdp.evaluate("document.body.innerText.slice(-470)").catch(()=>{}));
+}).finally(()=>{for(const client of clients)client.ws.close();for(const p of children)if(p.exitCode===null)p.kill()});
+

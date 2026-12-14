@@ -1,0 +1,13 @@
+[package]
+name = "tm-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+rusqlite.workspace = true
+tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tempfile.workspace = true

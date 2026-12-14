@@ -1,0 +1,24 @@
+[package]
+name = "tm-net"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tm-core.workspace = true
+tm-identity.workspace = true
+tokio.workspace = true
+# 只保留 rustls 的 CryptoProvider（tls-ring）。默认 features 会额外拉入
+# `portmapper`（对本地路由器做 UPnP/IGD 打洞）与 `metrics`；本项目的约束是
+# 「未经用户显式开启，不产生任何对外网络行为」，故这里裁掉它们。
+# iroh-mdns-address-lookup 本身即以 default-features = false 依赖 iroh，
+# 因此不会把默认 features 又合并回来。
+iroh = { workspace = true, default-features = false, features = ["tls-ring"] }
+iroh-mdns-address-lookup.workspace = true
+getrandom.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# 集成测试编译本 crate 时不带 cfg(test)，只能通过 feature 拿到 `MemoryKeyProvider`。
+tm-identity = { workspace = true, features = ["test-support"] }

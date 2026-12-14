@@ -1,0 +1,41 @@
+x-runtime: &runtime
+  image: nginx:stable-alpine
+  pull_policy: never
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /run/teammanager:exec,nosuid,nodev,size=64m,mode=0700
+  entrypoint: ["/bin/sh", "-ec"]
+
+services:
+  teammanager-nas:
+    <<: *runtime
+    environment:
+      TM_SYNC_ADMIN: ""
+      TM_SYNC_ACCOUNTS: '{}'
+    init: true
+    restart: unless-stopped
+    ports:
+      - "18766:18766"
+    volumes:
+      - ./nas-service-sync.tgz:/opt/teammanager/nas-service-sync.tgz:ro
+      - ./nas-secrets:/secrets:ro
+      - ./nas-updates:/updates:ro
+      - backups:/backups
+    command:
+      - |
+        umask 077
+        echo "c70395ad1d2fc57497c9f3dd6e5377fa23fa176eeb1db9ca4d72addf7669b95e  /opt/teammanager/nas-service-sync.tgz" | sha256sum -c -
+        tar -oxzf /opt/teammanager/nas-service-sync.tgz -C /run/teammanager nas-service
+        chmod 0500 /run/teammanager/nas-service
+        exec /run/teammanager/nas-service serve --secrets /secrets/config
+    healthcheck:
+      test: ["CMD", "/run/teammanager/nas-service", "probe", "--certificate", "/secrets/config/tls.crt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  backups: {}

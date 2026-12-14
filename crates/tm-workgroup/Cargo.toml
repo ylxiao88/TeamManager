@@ -1,0 +1,29 @@
+[package]
+name = "tm-workgroup"
+version.workspace = true
+edition.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+curve25519-dalek = "5"
+ring = "0.17"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+tm-core.workspace = true
+tm-storage.workspace = true
+tm-identity.workspace = true
+iroh = { workspace = true, default-features = false, features = ["tls-ring"] }
+tokio = { workspace = true, features = ["net", "io-util"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+getrandom.workspace = true
+data-encoding.workspace = true
+zeroize.workspace = true
+keyring.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

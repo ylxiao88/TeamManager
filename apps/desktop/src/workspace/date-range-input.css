@@ -1,0 +1,121 @@
+.tm-date-range {
+  width: 100%;
+  min-width: 0;
+}
+
+.tm-date-range .tm-date-range-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px;
+  font-size: 11px;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.tm-date-range-trigger svg {
+  flex: none;
+}
+
+.tm-date-range-panel {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: min(298px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--line, #e0e6ed);
+  border-radius: 12px;
+  background: #fff;
+  color: #1c2a42;
+  box-shadow: 0 8px 28px #172c5526;
+  font: 13px/1.4 system-ui, sans-serif;
+  white-space: normal;
+}
+
+.tm-date-range-header,
+.tm-date-range-footer,
+.tm-date-range-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tm-date-range-calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(6, 28px);
+  gap: 2px;
+  margin: 8px 0;
+  text-align: center;
+}
+
+.tm-date-range-panel button {
+  display: inline-grid;
+  place-items: center;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.tm-date-range-panel button:hover {
+  background: #edf3ff;
+}
+
+.tm-date-range-panel button:disabled {
+  opacity: .35;
+  cursor: default;
+}
+
+.tm-date-range-nav {
+  width: 28px;
+}
+
+.tm-date-range-weekday,
+.tm-date-range-footer {
+  color: #53647c;
+  font-size: 11px;
+}
+
+.tm-date-range-weekday {
+  padding: 3px 0;
+}
+
+.tm-date-range-day.is-in-range {
+  border-radius: 2px;
+  background: #edf3ff;
+}
+
+.tm-date-range-day[aria-current="date"] {
+  color: #245bc7;
+  font-weight: 650;
+}
+
+.tm-date-range-day[aria-pressed="true"],
+.tm-date-range-day[aria-pressed="true"]:hover {
+  background: #3466d8;
+  color: #fff;
+}
+
+.tm-date-range-footer {
+  flex-wrap: wrap;
+  min-height: 28px;
+  border-top: 1px solid var(--line, #e0e6ed);
+  padding-top: 4px;
+}
+
+.tm-date-range-footer button {
+  color: #245bc7;
+  padding: 0 4px;
+}

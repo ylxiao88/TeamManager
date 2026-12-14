@@ -1,0 +1,11 @@
+import { call } from "./client";
+import type { Task, TaskStatus, TaskWriteResult } from "./types";
+export const listTasks = (projectId: string) => call<Task[]>("list_tasks", { projectId });
+export const createTask = (projectId: string, title: string) => call<Task>("create_task", { projectId, title });
+export const renameTask = (id: string, title: string) => call<TaskWriteResult>("rename_task", { id, title });
+export const setTaskStatus = (id: string, status: TaskStatus) => call<TaskWriteResult>("set_task_status", { id, status });
+export const setTaskDueDate = (id: string, dueAtMs: number | null) => call<TaskWriteResult>("set_task_due_date", { id, dueAtMs });
+export const setTaskAssignee = (id: string, memberId: string | null) => call<TaskWriteResult>("set_task_assignee", { id, memberId });
+export const setTaskDescription = (id: string, description: string) => call<TaskWriteResult>("set_task_description", { id, description });
+export const setTaskPriority = (id: string, priority: number) => call<TaskWriteResult>("set_task_priority", { id, priority });
+export const deleteTask = (id: string) => call<void>("delete_task", { id });

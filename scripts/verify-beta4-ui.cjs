@@ -1,0 +1,110 @@
+const {start,close,children,clients,click,input,runDir,until,assert,delay,binarySha256}=require('./desktop-acceptance-harness.cjs');
+let app;
+(async()=>{
+  app=await start('beta4',20693);
+  const c=app.cdp;
+  const wait=(expr,label)=>until(()=>c.evaluate(expr),label);
+  const go=async name=>{
+    const el="[...document.querySelectorAll('.tm-nav-name')].find(e=>e.textContent==="+JSON.stringify(name)+").closest('button')";
+    await wait("!"+el+".disabled",name);
+    await c.evaluate(el+".click()");
+    await delay(350);
+  };
+  const esc=async()=>{
+    for(const type of ['keyDown','keyUp'])await c.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await delay(250);
+  };
+  const {version}=await c.invoke('get_app_info');
+  console.log(runDir,version,binarySha256);
+  assert.equal(version,process.env.TM_PREVIEW_EXPECTED_VERSION||'0.2.44-beta5');
+  await c.invoke('create_workgroup',{name:'交互验收',port:48647});
+  let snapshot=await c.invoke('initialize_shared_workspace',{copyLocalProjects:false});
+  const edit=async(action,payload)=>{snapshot=await c.invoke('edit_shared_workspace',{revision:snapshot.revision,action,payload});};
+  await edit('save_person',{name:'验收员',role:'研发',department:'测试',email:'',active:true});
+  const ownerId=snapshot.data.people[0].id;
+  await edit('bind_device_person',{deviceId:(await c.invoke('get_local_device')).device_id,personId:ownerId});
+  await go('工作总览');
+  await wait("document.body.innerText.includes('创建项目')",'empty project');
+  await click(c,'创建项目');
+  const focus=kind=>wait("document.activeElement.getAttribute('aria-label')==='新"+kind+"名称'",'focus '+kind);
+  await focus('项目');
+  await c.screenshot('create');
+  await esc();
+  console.log('PASS single click creation and focus');
+  await edit('save_project',{name:'交互测试',code:'QA',ownerId,memberIds:[],description:'',status:'active',priority:'medium',startDate:'',dueDate:'',budget:0});
+  const projectId=snapshot.data.projects[0].id;
+  await edit('save_procurement',{projectId,title:'采购样例',description:'',ownerId,supplier:'',amount:10,dueDate:'',status:'active',
+    steps:[{name:'申请',ownerId,status:'pending',dueDate:'',note:''}]});
+  await wait("document.body.innerText.includes('交互测试')",'new project loaded');
+  for(const [page,kind] of [['项目管理','项目'],['任务跟踪','任务']]){
+    await go(page);
+    for(const view of ['看板','甘特图']){
+      await click(c,view);
+      await click(c,'新建'+kind);
+      await focus(kind);
+      await esc();
+      console.log('PASS',kind,view);
+    }
+  }
+  await go('采购管理');
+  await c.evaluate("document.querySelector('[aria-label^=采购动态]').click()");
+  const field='.tm-modal textarea';
+  await wait("!!document.querySelector('.tm-modal textarea')",'comment');
+  await input(c,field,'   ');
+  assert(await c.evaluate("document.querySelector('.tm-modalfoot .primary').disabled"));
+  await input(c,field,'保留采购进展');
+  await c.evaluate("document.querySelector('.tm-modalback').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))");
+  await wait("!!document.querySelector('.ant-modal-confirm')",'discard confirmation');
+  await click(c,'取消','.ant-modal-confirm');
+  await delay(400);
+  assert.equal(await c.evaluate("document.querySelector('.tm-modal textarea').value"),'保留采购进展');
+  await edit('save_person',{name:'并发新增成员',role:'研发',department:'测试',email:'',active:true});
+  await click(c,'保存','.tm-modalfoot');
+  await wait("document.querySelector('.tm-modal')?.innerText.includes('刷新记录并保留输入')",'conflict feedback');
+  await click(c,'刷新记录并保留输入','.tm-modal');
+  await wait("!document.querySelector('.tm-modalfoot .primary').disabled",'refresh');
+  assert.equal(await c.evaluate("document.querySelector('.tm-modal textarea').value"),'保留采购进展');
+  await click(c,'保存','.tm-modalfoot');
+  await wait("!document.querySelector('.tm-modal')",'saved');
+  assert(JSON.stringify((await c.invoke('get_shared_workspace')).snapshot.data.procurements[0].updates).includes('保留采购进展'));
+  console.log('PASS whitespace, discard protection, revision conflict, refreshed comment persisted');
+  snapshot=(await c.invoke('get_shared_workspace')).snapshot;
+  const worker=snapshot.data.people.find(person=>person.name==='并发新增成员');
+  for(let i=0;i<4;i++)await edit('change_dispatch',{operation:'issue',id:require('node:crypto').randomUUID(),goal:'团队交办 '+i,ownerId:worker.id,mentionIds:[]});
+  await go('工作总览');
+  await wait("document.querySelector('.dispatch-overview')?.innerText.includes('团队交办 3')",'dispatch defaults open');
+  await c.screenshot('team');
+  const exec='.dispatch-execution-editor textarea';
+  await c.evaluate("document.querySelector('.dispatch-execution-value[role=button]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
+  await wait("!!document.querySelector('.dispatch-execution-editor textarea')",'execution editor');
+  await input(c,exec,'尚未提交的交办草稿');
+  const prior=(await c.invoke('get_shared_workspace')).snapshot.revision;
+  for(const type of ['keyDown','keyUp'])await c.send('Input.dispatchKeyEvent',{type,key:'k',code:'KeyK',modifiers:2,windowsVirtualKeyCode:75});
+  await wait("!!document.querySelector('.tm-locator')",'locator open');
+  await delay(450);
+  await esc();await delay(500);
+  assert.equal((await c.invoke('get_shared_workspace')).snapshot.revision,prior);
+  assert.equal(await c.evaluate("document.querySelector('.dispatch-execution-editor textarea')?.value"),'尚未提交的交办草稿');
+  await c.evaluate("document.querySelector('.dispatch-execution-editor textarea').focus()");
+  await esc();
+  console.log('PASS Ctrl+K preserves dispatch draft');
+
+  await click(c,'折叠交办');
+  await wait("!!document.querySelector('.dispatch-team-summary')",'dispatch summary');
+  assert.equal(await c.evaluate("[...document.querySelectorAll('.dispatch-team-summary strong')].reduce((sum,e)=>sum+Number(e.textContent),0)"),4);
+  await click(c,'展开交办');
+  await wait("document.querySelector('.dispatch-overview').innerText.includes('团队交办 3')",'expand team');
+  await click(c,'折叠交办');
+  assert(await c.evaluate("document.querySelector('.dispatch-overview .tm-tablewrap').getClientRects().length===0 && !!document.querySelector('.dispatch-team-summary')"));
+  console.log('PASS four dispatches, expand and collapse');
+  const width=()=>c.evaluate("document.querySelector('.tm-sidebar').offsetWidth");
+  const old=await width();
+  await c.evaluate("document.querySelector('.tm-collapse-nav').click()");
+  await delay(300);
+  assert.notEqual(await width(),old);
+  console.log('PASS navigation toggle');
+  await close(app);
+})().catch(async e=>{console.error(e);process.exitCode=1;await app?.cdp.screenshot('failure').catch(()=>{});}).finally(()=>{
+  for(const c of clients)c.ws.close();
+  for(const p of children)if(p.exitCode===null)p.kill();
+});

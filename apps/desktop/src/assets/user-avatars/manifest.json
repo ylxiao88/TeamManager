@@ -1,0 +1,206 @@
+{
+  "generatedWith": "built-in image_gen",
+  "normalization": "384x384 WebP, quality86; original PNGs preserved in output/imagegen",
+  "assets": [
+    {
+      "id": "crooked-cat",
+      "name": "歪嘴猫",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/crooked-cat.png",
+      "path": "apps/desktop/src/assets/user-avatars/crooked-cat.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 14054,
+      "sha256": "6c0b7d00a5a54620346c225e4176fcfaec2a08feead0838e9014df3bec44f85f"
+    },
+    {
+      "id": "blank-duck",
+      "name": "发呆鸭",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/blank-duck.png",
+      "path": "apps/desktop/src/assets/user-avatars/blank-duck.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 11562,
+      "sha256": "e67f9932e858a01ae4c91c59c03fd788b8e80a7743827823b73f99aee50cac42"
+    },
+    {
+      "id": "sleepy-frog",
+      "name": "困困蛙",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/sleepy-frog.png",
+      "path": "apps/desktop/src/assets/user-avatars/sleepy-frog.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 14908,
+      "sha256": "f8732799c498e490cc47adb179d3dceb2c00b044bb130f146a67f1b8466bc992"
+    },
+    {
+      "id": "scruffy-bunny",
+      "name": "炸毛兔",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/scruffy-bunny.png",
+      "path": "apps/desktop/src/assets/user-avatars/scruffy-bunny.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 14560,
+      "sha256": "c6f8d38e0ff6d91cb59a4bd3e8e8e9f6cc34e4908bde4126dc6b3dd212b5bf28"
+    },
+    {
+      "id": "goofy-dog",
+      "name": "歪牙狗",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/goofy-dog.png",
+      "path": "apps/desktop/src/assets/user-avatars/goofy-dog.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 19658,
+      "sha256": "11d97b18c1e4bd09ab8cb945f3e1f8936bdc0db14e1320dd556aa223af964b05"
+    },
+    {
+      "id": "blank-capybara",
+      "name": "放空豚",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/blank-capybara.png",
+      "path": "apps/desktop/src/assets/user-avatars/blank-capybara.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 14214,
+      "sha256": "35104a6a30dc38ca46aa6edd2e8760ac601bf47e67e48e3db62eb929069d3610"
+    },
+    {
+      "id": "clumsy-panda",
+      "name": "迷糊熊猫",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/clumsy-panda.png",
+      "path": "apps/desktop/src/assets/user-avatars/clumsy-panda.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 16188,
+      "sha256": "dd269ab363eb973a7d8dc0473e6a1f111f55212c3e480872c4b9713ee79599d4"
+    },
+    {
+      "id": "snort-pig",
+      "name": "哼唧猪",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/snort-pig.png",
+      "path": "apps/desktop/src/assets/user-avatars/snort-pig.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 17180,
+      "sha256": "04939101597ef13b88382e083516fa5716b1fc37186c075d08cf63c93904ef1c"
+    },
+    {
+      "id": "dazed-penguin",
+      "name": "呆呆企鹅",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/dazed-penguin.png",
+      "path": "apps/desktop/src/assets/user-avatars/dazed-penguin.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 17228,
+      "sha256": "29f7785304a46b46175f356260de1aa6d5b9123017ec018e53957dad5405b9fa"
+    },
+    {
+      "id": "shy-hedgehog",
+      "name": "害羞刺猬",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/shy-hedgehog.png",
+      "path": "apps/desktop/src/assets/user-avatars/shy-hedgehog.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 17862,
+      "sha256": "cc2f6d7e4d5510a3725e837af62a594f58094c6dbddc87843d575637ad9a520b"
+    },
+    {
+      "id": "lazy-seal",
+      "name": "懒懒海豹",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/lazy-seal.png",
+      "path": "apps/desktop/src/assets/user-avatars/lazy-seal.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 19810,
+      "sha256": "a041d894c2e71d5ac2b953f59bb1fbcca36830b943692e60c8aadfa5a25ee472"
+    },
+    {
+      "id": "grumpy-owl",
+      "name": "皱眉猫头鹰",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/grumpy-owl.png",
+      "path": "apps/desktop/src/assets/user-avatars/grumpy-owl.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 18816,
+      "sha256": "c5af0184aa7be2b10a8ce9ddb50769114d8edd0b9a65f7f8b827c7583cb77af9"
+    },
+    {
+      "id": "tiny-dinosaur",
+      "name": "笨笨恐龙",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/tiny-dinosaur.png",
+      "path": "apps/desktop/src/assets/user-avatars/tiny-dinosaur.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 17784,
+      "sha256": "fa22d81317a88d1d9d4f42f30ab2b7729a7bb947e4e70de92a678ef8bf42dec7"
+    },
+    {
+      "id": "awkward-axolotl",
+      "name": "社恐六角龙",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/awkward-axolotl.png",
+      "path": "apps/desktop/src/assets/user-avatars/awkward-axolotl.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 15490,
+      "sha256": "81d754284555949238a5a6977cbe29e86f03e7165658a8f8fd8bcfc37e1b94ea"
+    },
+    {
+      "id": "toothy-hamster",
+      "name": "仓鼠团子",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/toothy-hamster.png",
+      "path": "apps/desktop/src/assets/user-avatars/toothy-hamster.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 19022,
+      "sha256": "f4113a77cb4d89b3e50db8f321169f709cb29636dcfb432b7cdd90fdb9473b5a"
+    },
+    {
+      "id": "floppy-goat",
+      "name": "咩咩羊",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/floppy-goat.png",
+      "path": "apps/desktop/src/assets/user-avatars/floppy-goat.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 19068,
+      "sha256": "db319f9c10c605248ccb048f5c1eab1f926533e2cabaf64ee6e339f17a1f5905"
+    },
+    {
+      "id": "one-eyed-dumpling",
+      "name": "独眼团子",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/one-eyed-dumpling.png",
+      "path": "apps/desktop/src/assets/user-avatars/one-eyed-dumpling.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 18646,
+      "sha256": "9129a6cfc50ce5e23d16a8e38688e9dc7d9f7d650bbd93b2c267340bba034cde"
+    },
+    {
+      "id": "three-eyed-fuzz",
+      "name": "三眼毛球",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/three-eyed-fuzz.png",
+      "path": "apps/desktop/src/assets/user-avatars/three-eyed-fuzz.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 23088,
+      "sha256": "2bc8e6b50de8133637e093e213929fa0ce58149d284fc76962e2c00608b52e14"
+    },
+    {
+      "id": "squishy-slime",
+      "name": "软泥怪",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/squishy-slime.png",
+      "path": "apps/desktop/src/assets/user-avatars/squishy-slime.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 15034,
+      "sha256": "3d47248bd53875b42e03cbcd8b886fe311a4f9129dbdbb64f79876ad4110bddd"
+    },
+    {
+      "id": "horned-bean",
+      "name": "长角豆包",
+      "source": "output/imagegen/ugly-cute-avatars-2026-11-26/horned-bean.png",
+      "path": "apps/desktop/src/assets/user-avatars/horned-bean.webp",
+      "width": 384,
+      "height": 384,
+      "bytes": 17442,
+      "sha256": "1054283dbfed05b4a47cbbbed3f1a1d1e2905fd47ab84537b8193024b18539f9"
+    }
+  ]
+}

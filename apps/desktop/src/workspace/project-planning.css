@@ -1,0 +1,70 @@
+.tm-planning-form{display:grid;gap:14px}
+.tm-planning-form label{display:grid;gap:5px;font-size:13px;font-weight:600}
+.tm-planning-form p{margin:0;line-height:1.55}
+.tm-planning-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.tm-schedule{overflow:hidden;font-size:13px}
+.tm-schedule-toolbar{display:flex;justify-content:space-between;gap:8px 20px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #e9edf3;color:#4d6077}
+.tm-schedule-toolbar div{display:flex;gap:12px;flex-wrap:wrap}
+.tm-schedule-scroll{overflow:auto;max-height:66vh}
+.tm-schedule-grid{display:grid;grid-template-columns:clamp(150px,21%,245px) minmax(490px,1fr);min-width:670px;isolation:isolate}
+.tm-schedule-label{padding:0 12px;position:sticky;left:0;z-index:2;text-align:start;border:0;border-right:1px solid #e9edf3;background:#fff;color:#25364b;min-width:0}
+.tm-schedule-head,.tm-schedule-axis{position:sticky;top:0;z-index:3;line-height:35px;background-color:#f7f9fc;color:#4d6077;border-bottom:1px solid #e9edf3}
+.tm-schedule-head{z-index:4;font-weight:700}
+.tm-schedule-axis,.tm-schedule-track{min-width:0;position:relative;background-image:linear-gradient(to right,#e9edf3 1px,transparent 1px)}
+.tm-schedule-axis{position:sticky;overflow:hidden;height:36px}
+.tm-schedule-axis span{position:absolute;margin-inline-start:5px;white-space:nowrap;font-size:11px}
+.tm-schedule-line{display:contents}
+.tm-schedule-name,.tm-schedule-track{min-height:44px;border-bottom:1px solid #edf0f4}
+.tm-schedule-name{display:flex;align-items:stretch;padding-inline-start:calc(12px + var(--tm-schedule-depth) * 17px)}
+.tm-schedule-task{display:flex;flex:1;align-items:center;gap:6px;min-width:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.tm-schedule-task span,.tm-schedule-project strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tm-schedule-task svg{flex:none;color:#376abe}
+.tm-schedule-name:hover{background:#edf4ff}
+.tm-schedule-task:focus-visible,.tm-schedule-bar:focus-visible,.tm-schedule-disclosure:focus-visible{outline:2px solid #315eb5;outline-offset:-2px}
+.tm-schedule-track{overflow:hidden}
+.tm-schedule-bar{position:absolute;z-index:1;top:14px;min-width:5px;height:15px;border:1px solid currentColor;border-radius:4px;background:#deebff;color:#3972c9;padding:0;cursor:pointer}
+.tm-schedule-bar i{height:100%;display:block;background:currentColor;opacity:.48}
+.tm-schedule-bar.is-milestone{transform:translateX(-50%);display:grid;place-items:center;background:#fff;border:0;min-width:17px;height:17px;top:13px}
+.tm-schedule-done{color:#2d826d}
+.tm-schedule-bar.tm-schedule-done{background:#e0f3ea}
+.tm-schedule-bar.tm-schedule-cancelled{color:#8792a0;background:#f1f3f6}
+.tm-schedule-overdue{color:#a74432}
+.tm-schedule-bar.tm-schedule-overdue{background:#fae9e5}
+.tm-schedule-blocked{color:#855d22}
+.tm-schedule-bar.tm-schedule-blocked{background:#faf1df}
+.tm-schedule-bar.is-single-date{width:10px;height:10px;border-radius:50%;top:17px;transform:translateX(-50%);background:currentColor}
+.tm-schedule-today{position:absolute;top:0;bottom:0;border-left:1px solid #2969cb80}
+.tm-schedule-badge,.tm-schedule-unscheduled{position:absolute;right:8px;top:12px;padding:1px 4px;border-radius:3px;font-size:11px;background:#fff;pointer-events:none}
+.tm-schedule-unscheduled{left:8px;right:auto;color:#718197}
+.tm-schedule-tree{grid-template-columns:clamp(213px,28%,342px) minmax(490px,1fr);min-width:703px}
+.tm-schedule-project{display:flex;align-items:center;gap:7px;min-height:42px;color:#24374f;box-shadow:inset 3px 0 #6b97e9}
+.tm-schedule-project,.tm-schedule-project-track{background-color:#eaf0fa;border-bottom:1px solid #dce6f3}
+.tm-schedule-project>.pt-code{flex:none;max-width:36%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tm-schedule-project>svg{flex:none;color:#376abe}
+.tm-schedule-tree .tm-schedule-name{gap:6px;padding-inline-start:calc(18px + var(--tm-schedule-depth) * 15px)}
+.tm-schedule-tree [data-schedule-row] > :is(.tm-schedule-name,.tm-schedule-track){min-height:64px}
+.tm-schedule-tree [data-level="1"] > :is(.tm-schedule-name,.tm-schedule-track){background-color:#f4f7fc}
+.tm-schedule-tree [data-level="1"] > .tm-schedule-name{box-shadow:inset 3px 0 #6b97e9;color:#24374f;font-weight:650}
+.tm-schedule-tree .tm-schedule-name:hover{background-color:#edf4ff}
+.tm-schedule-branch{position:relative;align-self:center;display:grid;place-items:center;width:16px;height:18px;flex:none}
+.tm-schedule-tree [data-level]:not([data-level="1"]) .tm-schedule-branch::before{content:"";position:absolute;inset:0 auto auto -5px;width:8px;height:10px;border-left:1px solid var(--table-branch,#a9bdd9);border-bottom:1px solid var(--table-branch,#a9bdd9);border-bottom-left-radius:3px;pointer-events:none}
+.tm-schedule-branch i{width:5px;height:5px;border-radius:50%;background:#7d95b6}
+.tm-schedule-tree .tm-schedule-disclosure{width:16px;min-width:16px;height:16px;flex:none;border-radius:5px;background:#e4edfb;color:#4d6483;cursor:pointer}
+.tm-schedule-tree .tm-schedule-disclosure:hover{background:#d4e4fc;color:var(--table-blue,#2861c8)}
+.tm-schedule-tree .tm-schedule-bar,.tm-schedule-tree .tm-schedule-badge,.tm-schedule-tree .tm-schedule-unscheduled{top:50%;transform:translateY(-50%)}
+.tm-schedule-tree .tm-schedule-bar.is-milestone{transform:translate(-50%,-50%)}
+.tm-kanban-view{min-width:0}
+.tm-kanban-group-control{display:flex;align-items:center;gap:8px;width:max-content;margin-bottom:8px;color:#536783;font-size:12px;font-weight:600}
+.tm-kanban-group-control .tm-select{width:126px}
+.tm-kanban-board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(215px,1fr);gap:12px;overflow-x:auto;padding-block:2px 10px}
+.tm-kanban-column{background:#f2f5fa;border:1px solid #e3e9f2;border-radius:10px;padding:12px;min-width:0;min-height:120px}
+.tm-kanban-column h3{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 11px;font-size:14px;color:#273b53;overflow-wrap:anywhere}
+.tm-kanban-column h3 small{font-size:11px;font-weight:500;background:#e4ebf6;color:#445d7b;border-radius:12px;padding:3px 7px}
+.tm-kanban-column p{margin:12px 0}
+.tm-kanban-cards{display:grid;gap:8px;max-height:min(64vh,650px);overflow-y:auto;padding:1px 3px 2px 1px}
+.tm-kanban-card{display:grid;justify-items:start;gap:7px;padding:10px 12px;text-align:start;background:#fff;color:#25364b;border:1px solid #e6ecf4;border-radius:8px;overflow-wrap:anywhere}
+.tm-kanban-card:hover{border-color:#96b8e8;background:#fbfdff}
+.tm-kanban-card strong{font-size:13px}
+.tm-kanban-context,.tm-kanban-meta{color:#536783;font-size:11px}
+.tm-kanban-meta{display:flex;align-items:center;gap:6px 11px;flex-wrap:wrap}
+.tt-wrap tr[data-sort-row]:focus{outline:2px solid #83a9e6;outline-offset:-2px}
