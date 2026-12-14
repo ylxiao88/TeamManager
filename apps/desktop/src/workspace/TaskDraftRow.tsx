@@ -24,13 +24,13 @@ export type TaskDraft = {
 type Props = {
   columns:TaskColumn[]; available:TaskColumn[]; resolveRelation:TaskRelationResolver; customEditable:boolean; riskEditable:boolean;
   draft: TaskDraft; projects: Project[]; people: Person[]; tasks: Task[]; today?:string;
-  busy: boolean; failed: boolean; rowRef: RefObject<HTMLTableRowElement | null>; detailsRef: RefObject<HTMLTableRowElement | null>; formRef: RefObject<HTMLFormElement | null>;
+  busy: boolean; failed: boolean; failure?: string; rowRef: RefObject<HTMLTableRowElement | null>; detailsRef: RefObject<HTMLTableRowElement | null>; formRef: RefObject<HTMLFormElement | null>;
   onBlur: FocusEventHandler<HTMLTableRowElement>; onKeyDown: KeyboardEventHandler<HTMLTableRowElement>; onSubmit: FormEventHandler<HTMLFormElement>;
   onPatch: (patch: Partial<TaskDraft>) => void; onProjectChange: (projectId: string) => void; onProgressChange: (progress: number) => void;
   isParentAllowed: (task: Task) => boolean;
 };
 
-export default function TaskDraftRow({ columns, available, resolveRelation, customEditable, riskEditable, draft, projects, people, tasks, today, busy, failed, rowRef, detailsRef, formRef, onBlur, onKeyDown, onSubmit, onPatch, onProjectChange, onProgressChange, isParentAllowed }: Props) {
+export default function TaskDraftRow({ columns, available, resolveRelation, customEditable, riskEditable, draft, projects, people, tasks, today, busy, failed, failure, rowRef, detailsRef, formRef, onBlur, onKeyDown, onSubmit, onPatch, onProjectChange, onProgressChange, isParentAllowed }: Props) {
   const formId = `task-row-${useId()}`;
   const detailsId = `${formId}-details`;
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -48,7 +48,7 @@ export default function TaskDraftRow({ columns, available, resolveRelation, cust
     executionNote:<ExecutionNoteInput {...controls} label="新任务执行情况" value={draft.executionNote} people={people}
         selected={draft.executionMentionIds} onChange={(executionNote,executionMentionIds)=>onPatch({executionNote,executionMentionIds})}/>,
     riskLevel:riskEditable?<TaskRiskSelect {...controls} label="新任务风险等级" value={draft.riskLevel} onChange={riskLevel=>onPatch({riskLevel})}/>:null,
-    actions:<form id={formId} ref={formRef} aria-label="新任务自动保存" onSubmit={onSubmit}><button className="tt-more-fields" type="button" disabled={busy} aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(open => !open)}>{detailsOpen ? <ChevronUp size={13}/> : <ChevronDown size={13}/>}更多字段</button><TableSaveStatus saving={busy} failed={failed}/></form>,
+    actions:<form id={formId} ref={formRef} aria-label="新任务自动保存" onSubmit={onSubmit}><button className="tt-more-fields" type="button" disabled={busy} aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(open => !open)}>{detailsOpen ? <ChevronUp size={13}/> : <ChevronDown size={13}/>}更多字段</button><TableSaveStatus saving={busy} failed={failed} message={failure}/></form>,
   };
   const field=({id,custom}:TaskColumn)=>custom
     ?customEditable?<TaskCustomFieldEditor column={custom} resolveRelation={resolveRelation} value={draft.customFields[custom.id]??null} {...controls}

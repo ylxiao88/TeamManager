@@ -97,6 +97,7 @@ impl AppState {
             Some(legacy),
         )?;
         crate::database_location::record(legacy)?;
+        crate::database_location::remember_install_dir(legacy, directory);
         state.legacy_lock = Some(legacy_lock);
         Ok(state)
     }
@@ -426,6 +427,50 @@ mod tests {
             std::fs::read(&old_path).unwrap(),
             b"legacy data kept untouched"
         );
+    }
+
+    #[tokio::test]
+    async fn reinstall_requires_explicit_backup_and_recovers_original_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = temp.path().join("legacy");
+        let old = temp.path().join("old/data");
+        let new = temp.path().join("new/data");
+        let keys = MemoryKeyProvider::new();
+        let open = |path: &Path| {
+            AppState::bootstrap_for_location(
+                &legacy,
+                path,
+                &keys,
+                Arc::new(tm_workgroup::MemoryGroupSecretStore::default()),
+                tm_workgroup::NetworkConfig::default(),
+            )
+        };
+        let original = open(&old).unwrap();
+        let device = original.device_id;
+        let project = tm_core::project::Project::new("迁移测试".into(), &original.clock).unwrap();
+        ProjectRepository::create(&SqliteRepo::new(&original.store), &project).unwrap();
+        original.shutdown().await.unwrap();
+        drop(original);
+
+        let message = open(&new).err().expect("must not initialize a blank database");
+        assert!(message.contains(&old.display().to_string()));
+        let backups = new.join("backups");
+        assert!(message.contains(&backups.display().to_string()));
+        assert!(!new.join("teammanager.db").exists());
+
+        std::fs::create_dir_all(&backups).unwrap();
+        let saved = tm_storage::backup::list_backups(&old.join("backups")).unwrap();
+        let copy = backups.join("selected.db");
+        std::fs::copy(&saved[0], &copy).unwrap();
+        let restored = open(&new).unwrap();
+        assert_eq!(restored.device_id, device);
+        assert_eq!(restored.recovered_from, Some(copy));
+        assert!(
+            ProjectRepository::get(&SqliteRepo::new(&restored.store), project.id)
+                .unwrap()
+                .is_some()
+        );
+        assert!(old.join("teammanager.db").exists());
     }
 
     #[tokio::test]
