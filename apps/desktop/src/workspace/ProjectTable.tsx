@@ -14,7 +14,8 @@ import {useWorkspaceRowDrag} from './useRowDrag';
 import {confirmAction} from "./dialogs";
 "use client";
 
-import {Fragment,useEffect,useRef,useState,type ReactNode,type FocusEvent as ReactFocusEvent,type KeyboardEvent as ReactKeyboardEvent} from "react";
+import {Fragment,useEffect,useMemo,useRef,useState,type ReactNode,type FocusEvent as ReactFocusEvent,type KeyboardEvent as ReactKeyboardEvent} from "react";
+import {taskProgressRollups} from "./task-progress";
 import {Slider} from "antd";
 import {ChevronRight,FolderKanban,MoreHorizontal,Plus,Search,Trash2,RotateCcw,Tag} from "lucide-react";
 import {PRIORITY,PROJECT_STATUS,projectProgress,type Project,type Snapshot} from "./model";
@@ -36,6 +37,7 @@ const day=(s:string)=>s?new Date(`${s}T00:00:00`).toLocaleDateString("zh-CN",{ye
 const money=(n:number)=>new Intl.NumberFormat("zh-CN",{style:"currency",currency:"CNY"}).format(n);
 export default function ProjectTable({allowAutoReset=false,snapshot,busy,typeOnCreate,initialCreate,search,setSearch,filter,setFilter,act,onView,onEditingChange,onOpenHistory}:Props){
   const {projects,people,tasks,procurements}=snapshot.data;
+  const rollups=useMemo(()=>taskProgressRollups(tasks),[tasks]);
   const typeColumn=typeOnCreate?snapshot.data.tableFields?.projects?.columns.find(column=>column.id===PROJECT_TYPE_COLUMN_ID):undefined;
   const [draft,setDraft]=useState<ProjectDraft|null>(()=>initialCreate&&filter!=='deleted'?blank(snapshot.revision):null);
   const [field,setField]=useState<Field|null>(null),[saving,setSaving]=useState(false),[failed,setFailed]=useState(false);
@@ -95,7 +97,7 @@ export default function ProjectTable({allowAutoReset=false,snapshot,busy,typeOnC
     setFailed(false);
     if(!pending)progressBase.current=project;
     const next={id:project.id,revision:pending?.revision??snapshot.revision,value,
-      initialValue:pending?.initialValue??projectProgress(project,tasks)};
+      initialValue:pending?.initialValue??projectProgress(project,tasks,rollups)};
     trackProgress(next);holdProgress(next);
   };
   const saveProgress=async(project:Project,value:number)=>{
@@ -173,7 +175,7 @@ export default function ProjectTable({allowAutoReset=false,snapshot,busy,typeOnC
   };
   const progressCell=(p:Project)=>{
     const progressActive=progressDraft?.id===p.id;
-    const percentage=progressActive?progressDraft.value:projectProgress(p,tasks);
+    const percentage=progressActive?progressDraft.value:projectProgress(p,tasks,rollups);
     const editable=!busy&&!saving&&!deleted&&!p.archived&&!p.deletedAt&&!editing;
     return <td {...cellAddress('projects',p.id,'progress')} data-cell-editing={progressActive?'':undefined} className="tm-project-progress" data-progress-tone={tableProgressTone(percentage, deleted)}><AdjustableNumberDisplay label={`调整项目进度：${p.name}`} value={percentage} editable={editable} editing={progressActive}>
           <div className="pt-progress" onKeyDown={e=>{
@@ -184,7 +186,7 @@ export default function ProjectTable({allowAutoReset=false,snapshot,busy,typeOnC
               tooltip={{formatter:null}} onChange={value=>previewProgress(p,value)} onChangeComplete={value=>void saveProgress(p,value)}/>
             <span className="pt-progress-value">{percentage}%</span>
     </div>{progressActive&&failed&&<small className="pt-progress-error" role="status">保存未成功，输入已保留</small>}</AdjustableNumberDisplay>
-      <small className="tm-secondary" title={p.progress===undefined?"按已完成项目任务的比例计算":"由成员手动设置"}>{p.progress===undefined?"自动计算":"手动设置"}</small>
+      <small className="tm-secondary" title={p.progress===undefined?"按未归档一级任务的进度取平均，子任务逐级汇总（含归档子项），已取消或删除的任务不计入":"由成员手动设置"}>{p.progress===undefined?"自动计算":"手动设置"}</small>
       {p.progress!==undefined&&editable&&<button type="button" className="tm-reset-progress" disabled={!allowAutoReset} title={allowAutoReset?"根据有效任务重新计算进度":"需连接使用 0.2.44-beta5 或更高版本的管理员"} onClick={()=>void restoreAutomaticProgress(p)}>恢复自动</button>}
     </td>;
   };
@@ -214,7 +216,7 @@ export default function ProjectTable({allowAutoReset=false,snapshot,busy,typeOnC
     </div>}
   </div>;
   const projectCards=tableMode?[]:visible.map(project=>{
-    const progress=projectProgress(project,tasks);
+    const progress=projectProgress(project,tasks,rollups);
     const owner=people.find(person=>person.id===project.ownerId)?.name;
     const closed=project.status==='completed'||progress===100;
     return {id:project.id,title:project.name,startDate:project.startDate,dueDate:project.dueDate,status:project.status,

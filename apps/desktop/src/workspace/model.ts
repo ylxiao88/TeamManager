@@ -2,6 +2,7 @@ import type {TaskCustomColumn,TaskCustomValues} from './task-custom-fields.ts';
 import type {BusinessTable,TableFields,RemovedTaskColumn} from './table-fields.ts';
 import type { ProjectTemplate } from './project-planning.ts';
 import type { Dispatch } from './dispatch.ts';
+import {averageTaskProgress,taskProgressRollups} from './task-progress.ts';
 
 export type ProjectStatus = 'planning' | 'active' | 'paused' | 'completed';
 export type TaskStatus = 'todo' | 'in_progress' | 'blocked' | 'done' | 'cancelled';
@@ -41,8 +42,8 @@ export const TASK_STATUS: Record<TaskStatus, string> = { todo: '待开始', in_p
 export const PRIORITY: Record<Priority, string> = { low: '低', medium: '普通', high: '高', urgent: '紧急' };
 export const DEFAULT_STEPS = ['采购申请', '需求审批', '询价与选型', '下单采购', '到货登记', '验收入库'];
 export const emptyWorkspace = (): Workspace => ({ people: [], projects: [], tasks: [], procurements: [] });
-export function projectProgress(project:Project,tasks:Task[]):number {
+export function projectProgress(project:Project,tasks:Task[],rollups?:ReadonlyMap<string,number>):number {
   if(project.progress!==undefined)return project.progress;
-  const active=tasks.filter(task=>task.projectId===project.id&&!task.deletedAt&&!task.archived);
-  return active.length?Math.round(100*active.filter(task=>task.status==='done').length/active.length):0;
+  const roots=tasks.filter(task=>task.projectId===project.id&&!task.parentTaskId&&!task.archived);
+  return averageTaskProgress(roots,rollups??taskProgressRollups(tasks));
 }

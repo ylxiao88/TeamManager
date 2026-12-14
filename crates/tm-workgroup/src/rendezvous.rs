@@ -29,7 +29,7 @@ type Stream = TlsStream<TcpStream>;
 fn invalid() -> io::Error {
     ErrorKind::InvalidData.into()
 }
-fn public(a: &SocketAddr) -> bool {
+pub(crate) fn public(a: &SocketAddr) -> bool {
     (ipv4_path::public(a) && a.port() >= 1024)
         || matches!(a, SocketAddr::V6(v) if v.ip().segments()[0] & 0xe000 == 0x2000 && v.ip().segments()[..2] != [0x2001,0xdb8] && v.scope_id()==0 && v.port()!=0)
 }
@@ -277,6 +277,7 @@ pub(crate) async fn request(
     peer: DeviceId,
     source: Option<IpAddr>,
     try_v4: bool,
+    multi: bool,
 ) -> Result<(Vec<SocketAddr>, Option<Path>)> {
     let mut pair = Pair::new(key, peer)?;
     let mut addrs = addresses(ep);
@@ -288,7 +289,7 @@ pub(crate) async fn request(
     let mapping = if try_v4 || addrs.is_empty() {
         match Mapping::discover(ep, source).await {
             Ok(m) => {
-                addrs = vec![m.address];
+                addrs = m.candidates(multi);
                 Some(m)
             }
             Err(e) if addrs.is_empty() => return Err(e),
@@ -304,17 +305,13 @@ pub(crate) async fn request(
         if kind != 0x30 {
             continue;
         }
-        if let Some(m) = mapping.as_ref() {
+        if mapping.is_some() {
             // Bind the encrypted answer to this exact request, including its random nonce.
             if let Some(v) = pair.rx.open_bound(&body, &packet)
-                && let [peer] = v.as_slice()
-                && peer.is_ipv4()
+                && v.iter().all(SocketAddr::is_ipv4)
             {
-                if *peer == m.address {
-                    return Err(invalid());
-                }
-                let path = mapping.ok_or_else(invalid)?.open(*peer).await?;
-                return Ok((vec![path.local], Some(path)));
+                let path = mapping.ok_or_else(invalid)?.open(&v).await?;
+                return Ok((path.locals().collect(), Some(path)));
             }
         } else if let Some(v) = pair.rx.open(&body)
             && v.iter().all(SocketAddr::is_ipv6)
@@ -323,12 +320,34 @@ pub(crate) async fn request(
         }
     }
 }
+pub(crate) async fn dial_reverse(ep:&Endpoint, peer:DeviceId, locals:Vec<SocketAddr>)->Option<iroh::endpoint::Connection> {
+    let dest=crate::nas_tunnel::destination(peer,locals.clone()).ok()?;
+    let conn=timeout(Duration::from_secs(5),ep.connect(dest,crate::nas_tunnel::ALPN)).await.ok()?.ok()?;
+    // iroh may already know a different path to this device.
+    let verified=timeout(Duration::from_secs(2),async {
+        loop {
+            if conn.close_reason().is_some(){return false}
+            if conn.paths().iter().any(|p|p.is_selected() &&
+                matches!(p.remote_addr(),iroh::TransportAddr::Ip(a) if locals.contains(a))) {return true}
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.unwrap_or(false);
+    if !verified {
+        #[cfg(test)]
+        eprintln!("expected {:?}, paths {:?}, closed {:?}",locals, conn.paths().iter().map(|p|(p.remote_addr().clone(),p.is_selected())).collect::<Vec<_>>(),conn.close_reason());
+        conn.close(0u8.into(),b"unexpected reverse route");
+        return None;
+    }
+    Some(conn)
+}
+
 pub async fn listen(
     key: Arc<DeviceKey>,
     ep: Endpoint,
     mut peers: tokio::sync::watch::Receiver<Vec<DeviceId>>,
     offer: impl Fn(DeviceId, Vec<SocketAddr>),
-    live: impl Fn(DeviceId, SocketAddr) -> bool,
+    live: impl Fn(DeviceId, SocketAddr) -> bool + Clone + Send + 'static,
+    admitted: tokio::sync::mpsc::Sender<iroh::endpoint::Connection>,
 ) {
     let mut pairs: Vec<Pair> = Vec::new();
     let mut paths = std::collections::HashMap::<DeviceId, ipv4_path::Paths>::new();
@@ -346,22 +365,43 @@ pub async fn listen(
             let mut stream = timeout(Duration::from_secs(15), connect(&pairs, None)).await??;
             eprintln!("Encrypted address listener subscribed");
             let mut waiting = false;
+            let mut reverse = tokio::task::JoinSet::new();
             let mut probes =
-                tokio::task::JoinSet::<(usize, Vec<u8>, SocketAddr, Result<Mapping>)>::new();
+                tokio::task::JoinSet::<(usize, Vec<u8>, Vec<SocketAddr>, Result<Mapping>)>::new();
             let mut pending = std::collections::HashSet::new();
             loop {
                 let frame = tokio::select! {
                     value=timeout(Duration::from_secs(18),stream.read_u8())=>value,
+                    Some(result)=reverse.join_next(),if !reverse.is_empty()=>{
+                        let (index,conn)=result.map_err(io::Error::other)?;
+                        pending.remove(&index);
+                        if let Some(conn)=conn {let _=admitted.try_send(conn);}
+                        continue
+                    },
                     Some(result)=probes.join_next(),if !probes.is_empty()=>{
                         let (index,body,remote,mapping)=result.map_err(io::Error::other)?;
                         pending.remove(&index);
                         let p=&pairs[index];
                         if let Ok(mapping)=mapping
-                            && let Ok(reply)=p.tx.seal_bound(&key,&[mapping.address],&body)
-                            && mapping.address!=remote
-                            && let Ok(path)=mapping.open(remote).await
-                            && paths.entry(p.rx.from).or_default().add(path,|addr|live(p.rx.from,addr)) {
+                            && let Ok(reply)=p.tx.seal_bound(&key,&mapping.candidates(remote.len()>1),&body)
+                            && let Ok(path)=mapping.open(&remote).await
+                        {
+                            let peer=p.rx.from;
+                            let locals:Vec<_>=path.locals().collect();
+                            if !paths.entry(peer).or_default().add(path,|addr|live(peer,addr)) {continue}
                             send(&mut stream,0x30,&reply).await?;
+                            // Only dial short-lived local bridges for the signed peer.
+                            // A reverse connection still goes through NAS admission.
+                            if reverse.len()<8 {
+                                let ep=ep.clone();
+                                let live=live.clone();
+                                pending.insert(index);
+                                reverse.spawn(async move {
+                                    tokio::time::sleep(Duration::from_millis(900)).await;
+                                    if locals.iter().any(|addr|live(peer,*addr)) {return (index,None)}
+                                    (index,dial_reverse(&ep,peer,locals).await)
+                                });
+                            }
                         }
                         continue
                     }
@@ -380,18 +420,17 @@ pub async fn listen(
                         }
                         for (index, p) in pairs.iter_mut().enumerate() {
                             if let Some(addrs) = p.rx.open(&body) {
-                                if let [remote] = addrs.as_slice()
-                                    && remote.is_ipv4()
+                                if (1..=2).contains(&addrs.len()) && addrs.iter().all(SocketAddr::is_ipv4)
                                 {
                                     if ipv4_path::stun_enabled() && pending.len() < 8 && pending.insert(index) {
                                         let ep = ep.clone();
-                                        let remote = *remote;
+                                        let remote = addrs;
                                         probes.spawn(async move {
                                             (
                                                 index,
                                                 body,
                                                 remote,
-                                                Mapping::discover(&ep, None).await,
+                                                Mapping::discover_with_report(&ep, None,|reason|eprintln!("NAS IPv4 mapping: {reason}")).await,
                                             )
                                         });
                                     }

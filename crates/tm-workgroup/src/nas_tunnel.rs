@@ -42,9 +42,30 @@ struct Session {
 #[derive(Default)]
 struct Routes {
     generation: u64,
+    history: RouteHistory,
+    reverse_replaces: Option<usize>,
     dynamic: Option<EndpointAddr>,
     paths: crate::ipv4_path::Paths,
     requests: Vec<Weak<Connection>>,
+}
+// Per authenticated NAS session. Loopback bridges expire with the socket.
+#[derive(Default)]
+struct RouteHistory {
+    verified: Vec<(SocketAddr,std::time::Instant)>,
+    prefer_v4: bool,
+}
+impl RouteHistory {
+    fn remember(&mut self, addr:SocketAddr, now:std::time::Instant) {
+        self.prefer_v4=addr.is_ipv4();
+        if !crate::rendezvous::public(&addr) {return}
+        self.verified.retain(|(a,_)|*a!=addr);
+        self.verified.insert(0,(addr,now));
+        self.verified.truncate(4);
+    }
+    fn candidates(&self, now:std::time::Instant)->impl Iterator<Item=TransportAddr> + '_ {
+        self.verified.iter().filter(move |(_,t)|now.saturating_duration_since(*t)<Duration::from_secs(86400))
+            .map(|(a,_)|TransportAddr::Ip(*a))
+    }
 }
 impl Routes {
     fn replace(
@@ -73,6 +94,7 @@ impl Routes {
                 return false;
             }
         }
+        self.reverse_replaces=current.as_ref().map(Connection::stable_id);
         self.generation += 1;
         self.dynamic = dynamic;
         true
@@ -128,12 +150,42 @@ impl Drop for Session {
     }
 }
 
+pub(crate) struct BridgeTicket {
+    session: Weak<Session>,
+    generation: u64,
+    source: SocketAddr,
+}
 impl Inbox {
+    // A candidate is only an exception to the pre-handshake source filter.
+    // The NAS pin, ALPN, authorization and route must still match after TLS.
+    pub(crate) fn bridge_ticket(&self, service:DeviceId, source:SocketAddr) -> Option<BridgeTicket> {
+        if !source.ip().is_loopback(){return None}
+        let session=self.0.lock().unwrap().get(&service)?.upgrade()?;
+        let routes=session.routes.lock().unwrap();
+        if !routes.paths.contains(source) ||
+            !routes.dynamic.as_ref()?.addrs.contains(&TransportAddr::Ip(source)){return None}
+        Some(BridgeTicket{session:Arc::downgrade(&session),generation:routes.generation,source})
+    }
+
+    #[cfg(all(test,feature="test-support"))]
+    pub(crate) fn test_route(&self,id:DeviceId,path:crate::ipv4_path::Path)->impl Sized + use<> {
+        let session=self.session(id);
+        let dest=destination(id,path.locals().collect()).unwrap();
+        assert!(session.routes.lock().unwrap().replace(Some(dest),Some(path),None));
+        session
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn accept(&self,connection:Connection,still_authorized:impl FnOnce()->bool)->Result<()>{
+        self.accept_from(connection,still_authorized,None).await
+    }
+
     /// Register an authenticated NAS callback from the shared workgroup endpoint.
-    pub(crate) async fn accept(
+    pub(crate) async fn accept_from(
         &self,
         connection: Connection,
         still_authorized: impl FnOnce() -> bool,
+        bridge: Option<BridgeTicket>,
     ) -> Result<()> {
         if connection.alpn() != ALPN {
             return Err(WorkgroupError::Unauthorized);
@@ -146,6 +198,10 @@ impl Inbox {
             .get(&identity)
             .and_then(Weak::upgrade);
         if let Some(session) = session {
+            let (generation,original) = {
+                let routes=session.routes.lock().unwrap();
+                (routes.generation,session.usable().map(|c|c.stable_id()))
+            };
             let ready = tokio::time::timeout(CONNECT_TIMEOUT, async {
                 let mut stream = connection.accept_uni().await.map_err(network_error)?;
                 stream
@@ -155,11 +211,19 @@ impl Inbox {
             })
             .await
             .map_err(|_| WorkgroupError::Timeout)??;
+            let replace=if let Some(ticket)=bridge {
+                let routes=session.routes.lock().unwrap();
+                if ticket.generation!=generation || !ticket.session.ptr_eq(&Arc::downgrade(&session))
+                    || !routes.paths.contains(ticket.source) {
+                    return Err(WorkgroupError::Timeout)
+                }
+                routes.reverse_replaces
+            }else{original};
             if ready != CALLBACK_READY || !still_authorized() {
                 return Err(WorkgroupError::Unauthorized);
             }
             // Existing HTTPS requests retain the previous connection until they finish.
-            session.connection.send_replace(Some(connection));
+            session.register(connection,generation,replace)?;
             Ok(())
         } else {
             connection.close(1u8.into(), b"unconfigured NAS identity");
@@ -318,12 +382,15 @@ pub async fn forward_with_signals(
     let signer = signer.filter(|k| k.device_id().as_bytes() == endpoint.id().as_bytes());
     let ep = endpoint.clone();
     let enabled = signer.is_some();
+    // Every other IPv4 exchange uses the old single-address wire shape.
+    let multiple = std::sync::atomic::AtomicBool::new(true);
     let exchange = move |v4| {
+        let multi = v4 && multiple.fetch_xor(true,std::sync::atomic::Ordering::Relaxed);
         let ep = ep.clone();
         let key = signer.clone();
         async move {
             let key = key.ok_or(io::ErrorKind::PermissionDenied)?;
-            crate::rendezvous::request(&key, &ep, service, source, v4).await
+            crate::rendezvous::request(&key, &ep, service, source, v4, multi).await
         }
     };
     run_forward(
@@ -370,8 +437,9 @@ where
         previous.sort_unstable();
         let mut checked = std::time::SystemTime::now();
         let mut try_v4 = false;
-        let mut refresh = false;
+        let mut replacing: Option<usize> = None;
         let mut was_ready = false;
+        let mut last_rx = None;
         let mut liveness = Liveness::default();
         let mut check = tokio::time::interval(Duration::from_secs(2));
         check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -383,7 +451,7 @@ where
                 _ = stopped.changed() => break,
                 _ = endpoint.closed() => break,
                 _ = signal_retry.tick(), if enabled && signals.is_empty() => {
-                    if !previous.is_empty() && (refresh || session.usable().is_none())
+                    if !previous.is_empty() && (replacing.is_some() || session.usable().is_none())
                         && let Ok(guard)=session.signaling.clone().try_lock_owned(){
                         let generation=session.routes.lock().unwrap().generation;
                         let replace=session.usable().map(|c|c.stable_id());
@@ -403,9 +471,15 @@ where
                         if routes.generation!=generation || session.usable().is_some_and(|c|Some(c.stable_id())!=replace){continue}
                         if !routes.replace(Some(dynamic),mapping,session.usable()){continue}
                         drop(routes);
-                        refresh=false;
+
                         let (ep,s,addr)=(endpoint.clone(),session.clone(),configured.clone());
-                        connecting.spawn(async move {establish(&ep,&s,&addr,replace).await});
+                        connecting.spawn(async move {
+                            let result=establish(&ep,&s,&addr,replace).await;
+                            if result.is_err() {
+                                tracing::warn!(target:"tm_workgroup::diagnostics",event="nas_candidate_failed");
+                            }
+                            result
+                        });
                         tracing::info!(target:"tm_workgroup::diagnostics",event="encrypted_nas_reply");
                         #[cfg(feature="test-support")]
                         {
@@ -413,6 +487,7 @@ where
                             eprintln!("Verified encrypted NAS address reply");
                         }
                     }else{
+                        tracing::warn!(target:"tm_workgroup::diagnostics",event="nas_signal_failed");
                         #[cfg(feature="test-support")]
                         eprintln!("No verified encrypted NAS reply");
                     }
@@ -430,7 +505,19 @@ where
                         };
                         let current=session.usable();
                         let ready=current.is_some();
-                        let stalled=liveness.stalled(current.map(|c|(c.stable_id(),c.stats().udp_rx.datagrams)),tokio::time::Instant::now());
+                        if let Some(conn)=&current {
+                            if replacing.is_some_and(|old|old!=conn.stable_id()){
+                                replacing=None;
+                                tracing::info!(target:"tm_workgroup::diagnostics",event="nas_route_restored");
+                            }
+                            let sample=(conn.stable_id(),conn.stats().udp_rx.datagrams);
+                            if last_rx.replace(sample)!=Some(sample) && let Some(a)=conn.paths().iter().find_map(|path|match path.remote_addr(){
+                                TransportAddr::Ip(a) if path.is_selected()=>Some(*a),_=>None
+                            }){
+                                session.routes.lock().unwrap().history.remember(a,std::time::Instant::now());
+                            }
+                        }
+                        let stalled=liveness.stalled(current.as_ref().map(|c|(c.stable_id(),c.stats().udp_rx.datagrams)),tokio::time::Instant::now());
                         let lost=was_ready && !ready;
                         was_ready=ready;
                         if changed || (had_route && previous.is_empty()) || expired || lost || stalled {
@@ -441,10 +528,13 @@ where
                             }
                             signals.shutdown().await;
                             connecting.shutdown().await;
-                            try_v4=false;
+                            try_v4=session.routes.lock().unwrap().history.prefer_v4;
                             // Probe a replacement in the background. Keep serving on a
                             // healthy connection until the new QUIC handshake succeeds.
-                            refresh=changed || lost || !ready || stalled;
+                            if changed || stalled || !ready {
+                                replacing=current.as_ref().map(|c|c.stable_id());
+                                tracing::info!(target:"tm_workgroup::diagnostics",event="nas_route_rediscovery");
+                            }
                             if changed || stalled {endpoint.network_change().await;}
                             if !previous.is_empty(){
                                 signal_retry.reset_immediately();
@@ -512,15 +602,18 @@ async fn establish(
         {
             return Ok(connection);
         }
-        let (generation, address) = {
+        let (generation, address, mapped) = {
             let routes = session.routes.lock().unwrap();
             let mut destination = address.clone();
+            destination.addrs.extend(routes.history.candidates(std::time::Instant::now()));
             if let Some(extra) = &routes.dynamic
                 && !routes.expired()
             {
                 destination.addrs.extend(extra.addrs.iter().cloned());
             }
-            (routes.generation, destination)
+            let mapped = routes.dynamic.as_ref().is_some_and(|d|d.addrs.iter().any(|a|
+                matches!(a,TransportAddr::Ip(ip) if routes.paths.contains(*ip))));
+            (routes.generation, destination,mapped)
         };
         // An authenticated callback can win while the outbound dial is pending.
         let mut incoming = session.connection.subscribe();
@@ -532,7 +625,7 @@ async fn establish(
         tokio::select! {
             connection = async {
                 let conn=endpoint.connect(address.clone(),ALPN).await.map_err(network_error)?;
-                if replace.is_some(){
+                if replace.is_some() || mapped {
                     let mut stream=conn.accept_uni().await.map_err(network_error)?;
                     if stream.read_to_end(CALLBACK_READY.len()).await.map_err(network_error)?!=CALLBACK_READY {
                         return Err(WorkgroupError::Unauthorized)
@@ -635,6 +728,18 @@ fn network_error(error: impl std::fmt::Display) -> WorkgroupError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn history_is_bounded_expires_and_never_redials_loopback() {
+        let now=std::time::Instant::now();
+        let mut h=super::RouteHistory::default();
+        for port in 4000..4006 {h.remember(SocketAddr::from(([8,8,8,8],port)),now);}
+        h.remember("10.0.0.2:18765".parse().unwrap(),now);
+        h.remember("127.0.0.1:39001".parse().unwrap(),now);
+        assert!(h.prefer_v4);
+        assert_eq!(h.candidates(now).count(),4);
+        assert_eq!(h.candidates(now).next(),Some(TransportAddr::Ip("8.8.8.8:4005".parse().unwrap())));
+        assert_eq!(h.candidates(now+Duration::from_secs(86400)).count(),0);
+    }
     #[test]
     fn unchanged_ipv4_refreshes_only_after_missing_keepalives() {
         let mut watch = super::Liveness::default();
@@ -798,6 +903,61 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn reverse_over_mapped_udp_serves_tcp_and_ignores_late_duplicate() {
+        use crate::ipv4_path::tests::mapping;
+        tokio::time::timeout(Duration::from_secs(15),async {
+            // Do not let the local WLAN provide an unrelated direct route.
+            let (client,client_id,_)=endpoint().await;
+            let (nas,nas_id,_)=endpoint().await;
+            let inbox=Arc::new(Inbox::default());
+            let session=inbox.session(nas_id);
+            let a=mapping(&client).await;
+            let b=mapping(&nas).await;
+            let aa=a.address;
+            let ca=a.bridge(b.address).await.unwrap();
+            let sb=b.bridge(aa).await.unwrap();
+            let dest=destination(nas_id,vec![ca.local]).unwrap();
+            assert!(session.routes.lock().unwrap().replace(Some(dest),Some(ca),None));
+            let connect=||async{
+                let (outgoing,incoming)=tokio::join!(
+                    crate::rendezvous::dial_reverse(&nas,client_id,vec![sb.local]),
+                    async{
+                        let incoming=client.accept().await.unwrap();
+                        let iroh::endpoint::IncomingAddr::Ip(src)=incoming.remote_addr() else {panic!()};
+                        let ticket=inbox.bridge_ticket(nas_id,src).unwrap();
+                        assert!(inbox.bridge_ticket(client_id,src).is_none());
+                        (incoming.await.unwrap(),ticket)
+                    }
+                );
+                let (incoming,ticket)=incoming;
+                // A duplicate that migrated to a non-bridge address is rejected on the NAS.
+                let outgoing=outgoing?;
+                announce_callback(&outgoing).await.unwrap();
+                inbox.accept_from(incoming,||true,Some(ticket)).await.unwrap();
+                Some(outgoing)
+            };
+            let first=connect().await.expect("initial callback must traverse the UDP bridge");
+            let tunnel=forward(client.clone(),nas_id,vec![],inbox.clone()).await.unwrap();
+            let id=tunnel.ready_path_id().unwrap();
+            let _late=connect().await;
+            assert_eq!(Some(id),tunnel.ready_path_id());
+            let backend=TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let task=tokio::spawn(serve_https(first,backend.local_addr().unwrap(),Arc::new(Semaphore::new(2))));
+            let mut socket=TcpStream::connect(tunnel.addr()).await.unwrap();
+            socket.write_all(b"test").await.unwrap();
+            let (mut incoming,_)=backend.accept().await.unwrap();
+            let mut data=[0;4];
+            incoming.read_exact(&mut data).await.unwrap();
+            assert_eq!(&data,b"test");
+            incoming.write_all(b"echo").await.unwrap();
+            socket.read_exact(&mut data).await.unwrap();
+            assert_eq!(&data,b"echo");
+            task.abort();
+            tunnel.shutdown().await;
+        }).await.unwrap();
     }
 
     #[tokio::test]

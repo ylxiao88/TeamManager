@@ -1,5 +1,16 @@
 import type {Task,Workspace} from './model';
 
+// Only immediate children contribute weight, whether the parent is a project or a task.
+export function averageTaskProgress(tasks:Task[],rollups:ReadonlyMap<string,number>):number{
+  let sum=0,count=0;
+  for(const task of tasks){
+    if(task.deletedAt||task.status==='cancelled')continue;
+    sum+=rollups.get(task.id)??(task.status==='done'?100:Math.max(0,Math.min(100,task.progress)));
+    count++;
+  }
+  return count?Math.round(sum/count):0;
+}
+
 // Every heading averages its immediate children after those headings are resolved.
 // Archived children remain included; deleted and cancelled children are excluded.
 export function taskProgressRollups(tasks:Task[]):Map<string,number>{
@@ -24,9 +35,7 @@ export function taskProgressRollups(tasks:Task[]):Map<string,number>{
         continue;
       }
       if(nested.length&&!invalid.has(frame.task.id)){
-        const eligible=nested.filter(child=>child.status!=='cancelled');
-        const total=eligible.reduce((sum,child)=>sum+(result.get(child.id)??(child.status==='done'?100:Math.max(0,Math.min(100,child.progress)))),0);
-        result.set(frame.task.id,eligible.length?Math.round(total/eligible.length):0);
+        result.set(frame.task.id,averageTaskProgress(nested,result));
       }
       state.set(frame.task.id,2);stack.pop();
       if(invalid.has(frame.task.id)&&stack.length)invalid.add(stack[stack.length-1].task.id);

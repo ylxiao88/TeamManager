@@ -2,12 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mutateWorkspace,emptyWorkspace} from '../src/workspace/domain.ts';
 import {taskProgressRollups,withTaskProgress} from '../src/workspace/task-progress.ts';
+import {projectProgress} from '../src/workspace/model.ts';
 
 const project={name:'进度与归档验收',code:'ROLLUP',description:'',ownerId:'',memberIds:[],status:'active',priority:'medium',startDate:'',dueDate:'',budget:0};
 const fields=projectId=>({projectId,title:'节点',description:'保留说明',ownerId:'',collaboratorIds:[],status:'in_progress',priority:'medium',startDate:'',dueDate:'',progress:0,dependencyIds:[],milestone:false});
 const apply=(data,action,payload,at)=>mutateWorkspace(data,action,payload,'验收',at).data;
 function fixture(){let data=apply(emptyWorkspace(),'save_project',project);const projectId=data.projects[0].id;return {data,projectId};}
 const node=(id,parentTaskId='',progress=0,extra={})=>({...fields('p'),id,parentTaskId,progress,archived:false,updates:[],...extra});
+
+test('project uses the same partial and nested progress as task tracking without counting children twice',()=>{
+  const p={...project,id:'p'};
+  const tasks=[node('root','',0),node('sub','root',80),node('a','sub',20),node('b','sub',60,{archived:true}),node('c','root',100,{status:'done'})];
+  assert.equal(projectProgress(p,[node('single','',60)]),60);
+  assert.equal(projectProgress(p,tasks),70);
+  tasks.push(node('other','',21),node('cancel','',100,{status:'cancelled'}),node('ignored','cancel',90),
+    node('deleted','',20,{deletedAt:'2026-12-14'}),node('archived','',90,{archived:true}),node('foreign','',99,{projectId:'q'}));
+  assert.equal(projectProgress(p,tasks,taskProgressRollups(tasks)),46);
+  assert.equal(projectProgress({...p,progress:0},tasks),0);
+  assert.equal(projectProgress({...p,progress:84},tasks),84);
+  assert.equal(projectProgress(p,[]),0);
+});
 
 test('every heading averages its immediate children, includes archives and excludes cancelled/deleted children',()=>{
   const tasks=[node('root','',43),node('branch','root',99),node('a','branch',20),node('b','branch',60,{archived:true}),node('c','root',0,{status:'done'}),node('deleted','root',40,{deletedAt:'2026-10-26'}),node('cancelled','root',100,{status:'cancelled'}),node('cancelled-branch','root',100,{status:'cancelled'}),node('ignored-descendant','cancelled-branch',100,{status:'done'}),node('flat','',77),node('deleted-only-root','',73),node('deleted-only-child','deleted-only-root',0,{deletedAt:'2026-10-26'}),node('empty-root'),node('cancelled-only','empty-root',100,{status:'cancelled'})];

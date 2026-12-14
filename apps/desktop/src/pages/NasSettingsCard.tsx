@@ -146,7 +146,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
           </Form.Item>
           <Form.Item name="tunnelAddresses" label="NAS UDP 入口" rules={[{required:true,whitespace:true}]}
             extra="可填写多个地址。IPv6 地址加方括号，每行填写一个 IP 和端口。">
-            <Input.TextArea rows={2} maxLength={512} placeholder={'192.0.2.100:18765\n[2001:db8::1]:18765'}/>
+            <Input.TextArea rows={2} maxLength={512} placeholder={'192.168.0.100:18765\n[2001:db8::1]:18765'}/>
           </Form.Item>
         </>}
         <Form.Item name="username" label="NAS 账号" rules={[{required:true,whitespace:true}]}>

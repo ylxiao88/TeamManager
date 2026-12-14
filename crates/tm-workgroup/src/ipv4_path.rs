@@ -80,10 +80,12 @@ async fn probe(s: &UdpSocket, server: SocketAddr) -> Result<SocketAddr> {
 pub(crate) struct Mapping {
     socket: UdpSocket,
     pub address: SocketAddr,
+    alternate: Option<SocketAddr>,
     target: SocketAddr,
 }
 pub(crate) struct Path {
     pub local: SocketAddr,
+    second: Option<SocketAddr>,
     task: JoinHandle<()>,
 }
 
@@ -95,7 +97,7 @@ impl Paths {
     pub fn add(&mut self, path: Path, live: impl Fn(SocketAddr) -> bool) -> bool {
         self.0.retain(|p| !p.expired());
         if self.0.len() == 4 {
-            let Some(index) = self.0.iter().position(|p| !live(p.local)) else {
+            let Some(index) = self.0.iter().position(|p| !p.locals().any(&live)) else {
                 return false;
             };
             self.0.remove(index);
@@ -104,10 +106,13 @@ impl Paths {
         true
     }
     pub fn contains(&self, addr: SocketAddr) -> bool {
-        self.0.iter().any(|p| p.local == addr && !p.expired())
+        self.0.iter().any(|p| p.locals().any(|a| a == addr) && !p.expired())
     }
 }
 impl Path {
+    pub fn locals(&self) -> impl Iterator<Item=SocketAddr> {
+        std::iter::once(self.local).chain(self.second)
+    }
     pub fn expired(&self) -> bool {
         self.task.is_finished()
     }
@@ -121,8 +126,24 @@ impl Drop for Path {
 pub(crate) fn stun_enabled() -> bool {
     std::env::var("TM_NAS_IPV4_STUN").as_deref()==Ok("1")
 }
+fn mapping_behavior(observed: &[SocketAddr]) -> &'static str {
+    match observed {
+        [] => "no_response",
+        [_] => "insufficient_samples",
+        [a,b,..] if a==b => "same_mapping_observed",
+        [a,b,..] if a.ip()!=b.ip() => "external_ip_changed",
+        _ => "destination_dependent_port",
+    }
+}
+
 impl Mapping {
+    pub fn candidates(&self, multi: bool) -> Vec<SocketAddr> {
+        std::iter::once(self.address).chain(self.alternate.filter(|_|multi)).collect()
+    }
     pub async fn discover(ep: &Endpoint, source: Option<IpAddr>) -> Result<Self> {
+        Self::discover_with_report(ep,source,|_|{}).await
+    }
+    pub async fn discover_with_report(ep:&Endpoint,source:Option<IpAddr>,report:impl FnOnce(&str))->Result<Self> {
         if !stun_enabled(){return Err(ErrorKind::PermissionDenied.into())}
         let bound = ep
             .bound_sockets()
@@ -135,6 +156,7 @@ impl Mapping {
             return Err(ErrorKind::AddrNotAvailable.into());
         }
         let socket = UdpSocket::bind((ip, 0)).await?;
+        let mut observed = Vec::new();
         for host in [("stun.cloudflare.com", 3478), ("stun.l.google.com", 19302)] {
             let attempt = async {
                 let addr = lookup_host(host)
@@ -144,57 +166,79 @@ impl Mapping {
                 probe(&socket, addr).await
             };
             if let Ok(Ok(address)) = timeout(Duration::from_millis(1600), attempt).await {
-                return Ok(Self {
-                    socket,
-                    address,
-                    target,
-                });
+                if address.port() >= 1024 { observed.push(address); }
             }
         }
-        Err(ErrorKind::TimedOut.into())
+        let reason = mapping_behavior(&observed);
+        report(reason);
+        tracing::info!(target:"tm_workgroup::diagnostics",event="nas_ipv4_mapping",reason);
+        let address = *observed.first().ok_or(ErrorKind::TimedOut)?;
+        Ok(Self { socket, target, address, alternate: observed.get(1).copied().filter(|a|*a!=address) })
     }
 
-    // Only called with a verified, pair-specific remote candidate. Both sockets
-    // are connected: neither datagram contents nor an unknown sender select a destination.
-    pub async fn open(self, remote: SocketAddr) -> Result<Path> {
-        if !public(&remote) || remote.port() < 1024 {
+    // Only the exact public tuples in a signed offer can receive or supply packets.
+    pub async fn open(self, remote: &[SocketAddr]) -> Result<Path> {
+        if !(1..=2).contains(&remote.len()) || remote.iter().any(|a|
+            !public(a) || a.port()<1024 || *a==self.address || Some(*a)==self.alternate)
+            || remote.windows(2).any(|p|p[0]==p[1]) {
             return Err(ErrorKind::InvalidInput.into());
         }
-        self.bridge(remote).await
+        self.bridge_all(remote).await
     }
-    async fn bridge(self, remote: SocketAddr) -> Result<Path> {
-        let outer = self.socket;
-        outer.connect(remote).await?;
-        let inner = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        inner.connect(self.target).await?;
-        let local = inner.local_addr()?;
-        let task = tokio::spawn(async move {
-            let (mut inbound, mut outbound) = ([0; 2048], [0; 2048]);
-            let mut punch = tokio::time::interval(Duration::from_millis(250));
+
+    #[cfg(test)]
+    pub(crate) async fn bridge(self, remote: SocketAddr) -> Result<Path> {
+        self.bridge_all(&[remote]).await
+    }
+
+    async fn bridge_all(self, remote: &[SocketAddr]) -> Result<Path> {
+        // Separate loopback endpoints keep QUIC path validation independent.
+        let outer=self.socket;
+        let mut inner=Vec::new();
+        for _ in remote {
+            let socket=UdpSocket::bind((Ipv4Addr::LOCALHOST,0)).await?;
+            socket.connect(self.target).await?;
+            inner.push(socket);
+        }
+        let local=inner[0].local_addr()?;
+        let second=inner.get(1).map(UdpSocket::local_addr).transpose()?;
+        let remote=remote.to_vec();
+        let task=tokio::spawn(async move {
+            let (mut inbound,mut first,mut other)=([0;2048],[0;2048],[0;2048]);
+            let mut punch=tokio::time::interval(Duration::from_millis(250));
             punch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut left = 8;
-            let mut deadline = Instant::now() + Duration::from_secs(30);
+            let mut left=8;
+            let mut deadline=Instant::now()+Duration::from_secs(30);
             loop {
                 tokio::select! {
                     _=tokio::time::sleep_until(deadline)=>break,
-                    _=punch.tick(),if left>0=>{left-=1;let _=outer.send(&[0]).await;}
-                    result=outer.recv(&mut inbound)=>match result {
-                        Ok(n) if n>=16=>{let _=inner.send(&inbound[..n]).await;}
+                    _=punch.tick(),if left>0=>{
+                        left-=1;
+                        for addr in &remote { let _=outer.send_to(&[0],addr).await; }
+                    }
+                    result=outer.recv_from(&mut inbound)=>match result {
+                        Ok((n,from)) if n>=16=>{
+                            if let Some(i)=remote.iter().position(|a|*a==from){
+                                let _=inner[i].send(&inbound[..n]).await;
+                            }
+                        }
                         Err(e) if !transient(&e)=>break,
                         _=>{}
                     },
-                    result=inner.recv(&mut outbound)=>match result {
-                        Ok(n)=>{
-                            deadline=Instant::now()+Duration::from_secs(90);
-                            let _=outer.send(&outbound[..n]).await;
-                        }
+                    result=inner[0].recv(&mut first)=>match result {
+                        Ok(n)=>{ deadline=Instant::now()+Duration::from_secs(90); let _=outer.send_to(&first[..n],remote[0]).await; }
+                        Err(e) if !transient(&e)=>break,
+                        _=>{}
+                    },
+                    result=async {inner[1].recv(&mut other).await},if second.is_some()=>match result {
+                        Ok(n)=>{ deadline=Instant::now()+Duration::from_secs(90); let _=outer.send_to(&other[..n],remote[1]).await; }
                         Err(e) if !transient(&e)=>break,
                         _=>{}
                     }
                 }
             }
         });
-        Ok(Path { local, task })
+        Ok(Path{local,second,task})
     }
 }
 fn transient(e: &io::Error) -> bool {
@@ -205,7 +249,7 @@ fn transient(e: &io::Error) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::nas_tunnel::{ALPN, Inbox, run_forward, serve_https};
     use iroh::endpoint::{RelayMode, presets};
@@ -216,6 +260,38 @@ mod tests {
         net::{TcpListener, TcpStream},
         sync::Semaphore,
     };
+
+    #[test]
+    fn nat_observations_distinguish_partial_samples_and_ports() {
+        let a="8.8.8.8:3265".parse().unwrap();
+        let b="8.8.8.8:3266".parse().unwrap();
+        let c="1.1.1.1:3265".parse().unwrap();
+        assert_eq!(mapping_behavior(&[]),"no_response");
+        assert_eq!(mapping_behavior(&[a]),"insufficient_samples");
+        assert_eq!(mapping_behavior(&[a,a]),"same_mapping_observed");
+        assert_eq!(mapping_behavior(&[a,b]),"destination_dependent_port");
+        assert_eq!(mapping_behavior(&[a,c]),"external_ip_changed");
+    }
+
+    #[tokio::test]
+    async fn two_candidates_reject_unlisted_sender_and_preserve_return_path() {
+        let bind=||UdpSocket::bind("127.0.0.1:0");
+        let (a,b,c,receiver)=(bind().await.unwrap(),bind().await.unwrap(),bind().await.unwrap(),bind().await.unwrap());
+        let socket=bind().await.unwrap();
+        let address=socket.local_addr().unwrap();
+        let path=Mapping{socket,address,alternate:None,target:receiver.local_addr().unwrap()}
+            .bridge_all(&[a.local_addr().unwrap(),b.local_addr().unwrap()]).await.unwrap();
+        c.send_to(&[9;32],address).await.unwrap();
+        b.send_to(&[2;32],address).await.unwrap();
+        let mut buf=[0u8;32];
+        let (_,src)=timeout(Duration::from_secs(2),receiver.recv_from(&mut buf)).await.unwrap().unwrap();
+        assert_eq!(buf,[2;32]);
+        assert_eq!(Some(src),path.second);
+        receiver.send_to(&[3;32],src).await.unwrap();
+        timeout(Duration::from_secs(2),async {
+            loop {let (n,from)=b.recv_from(&mut buf).await.unwrap(); if n==32 {assert_eq!(from,address);assert_eq!(buf,[3;32]);break}}
+        }).await.unwrap();
+    }
 
     fn response(req: &[u8]) -> Vec<u8> {
         let mut data = req.to_vec();
@@ -251,6 +327,7 @@ mod tests {
         let address = probe(&s, dest).await.unwrap();
         assert_eq!(address, "8.8.8.8:45123".parse().unwrap());
         let _path = Mapping {
+            alternate: None,
             socket: s,
             address,
             target: dest,
@@ -275,11 +352,12 @@ mod tests {
             .await
             .unwrap()
     }
-    async fn mapping(ep: &Endpoint) -> Mapping {
+    pub(crate) async fn mapping(ep: &Endpoint) -> Mapping {
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let address = socket.local_addr().unwrap();
         let target = SocketAddr::from((Ipv4Addr::LOCALHOST, ep.bound_sockets()[0].port()));
         Mapping {
+            alternate: None,
             socket,
             address,
             target,
@@ -335,7 +413,7 @@ mod tests {
                     async move{
                         assert!(v4);
                         let path=rx.lock().await.recv().await.unwrap();
-                        Ok((vec![path.local],Some(path)))
+                        Ok((path.locals().collect(),Some(path)))
                     }
                 }).await.unwrap();
             let mut old_id=None;
@@ -348,7 +426,10 @@ mod tests {
                 let (aa, bb) = (a.address, b.address);
                 assert_ne!(last, Some(aa));
                 last = Some(aa);
-                let ca = a.bridge(bb).await.unwrap();
+                // First choice blackholes packets on the second network.
+                let sink=UdpSocket::bind("127.0.0.1:0").await.unwrap();
+                let ca = if round==2 {a.bridge_all(&[sink.local_addr().unwrap(),bb]).await.unwrap()}
+                    else {a.bridge(bb).await.unwrap()};
                 let sb = b.bridge(aa).await.unwrap();
                 tx.send(ca).await.unwrap();
                 // Third round loses the old connection but retains the DHCP address.
@@ -357,6 +438,7 @@ mod tests {
                 assert!(matches!(incoming.remote_addr(),iroh::endpoint::IncomingAddr::Ip(a) if a==sb.local),"round {round} incoming {:?} expected {}",incoming.remote_addr(),sb.local);
                 let conn = incoming.await.unwrap();
                 assert_eq!(conn.remote_id(), client.id());
+                crate::nas_tunnel::announce_callback(&conn).await.unwrap();
                 while tunnel.ready_path_id().is_none() || tunnel.ready_path_id()==old_id{
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
@@ -396,7 +478,8 @@ mod tests {
                 .iter()
                 .any(SocketAddr::is_ipv4)
         );
-        let m = Mapping::discover(&ep, None).await.unwrap();
+        let m = Mapping::discover_with_report(&ep, None, |reason| eprintln!("NAT observation: {reason}")).await.unwrap();
         assert!(public(&m.address));
+        assert!(m.candidates(true).iter().all(public));
     }
 }

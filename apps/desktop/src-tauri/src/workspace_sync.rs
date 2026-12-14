@@ -1123,6 +1123,11 @@ pub(crate) fn queue_draft(state:&AppState,peer:&ContentPeer,base:&Value,revision
     }
     let mut queue: Queue = read(&state.store, &peer.group_id, STORE)?;
     group_content::allowed_edit(peer, &action, &mut payload)?;
+    // Signed with the edit. Older clients omitted status from the parent diff,
+    // so an unmarked whole-row payload cannot prove that status was untouched.
+    if action == "save_task" && payload["id"].is_string() {
+        payload["_explicitStatusDiff"] = json!(true);
+    }
     if let Some(id) = draft_id.as_deref() {
         let key = format!("{id}:{}",peer.device_id);
         if let Some(prior) = queue.pending.get(&key) {

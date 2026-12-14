@@ -426,6 +426,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .await?;
     println!("TeamManager NAS public device ID {public}. Direct UDP service port {port}.");
     let (members,devices)=tokio::sync::watch::channel(state.allowed.lock().unwrap().keys().copied().collect());
+    let (reverse_tx,mut reverse_rx)=tokio::sync::mpsc::channel(8);
     if std::env::var("TM_NAS_SIGNALS").as_deref() == Ok("1") {
         let broker = state.clone();
         let active = state.clone();
@@ -437,7 +438,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 active.live.lock().unwrap().get(&peer).is_some_and(|connections|
                     connections.iter().any(|conn|conn.close_reason().is_none() &&
                         conn.paths().iter().any(|path|path.remote_addr()==&TransportAddr::Ip(addr))))
-            }).await;
+            },reverse_tx).await;
         });
     }
     let handshakes = Arc::new(Semaphore::new(16));
@@ -448,6 +449,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
+            Some(conn) = reverse_rx.recv() => {
+                sessions.spawn(state.clone().serve(conn));
+            }
             accepted = endpoint.accept() => {
                 let Some(accepted) = accepted else { break };
                 let Ok(permit) = handshakes.clone().try_acquire_owned() else {

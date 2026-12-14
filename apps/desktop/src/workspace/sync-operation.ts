@@ -43,7 +43,8 @@ function diff(before:Workspace,after:Workspace,expandCells=false):Change[] {
     }
     if(own(left)&&own(right)){
       for(const key of [...new Set([...Object.keys(left),...Object.keys(right)])].sort()){
-        if(!location.path.length&&(key==='updatedAt'||(location.table==='tasks'&&parents.has(location.id??'')&&(key==='progress'||key==='status'))))continue;
+        // Only progress is derived from children. A parent's status is an explicit edit.
+        if(!location.path.length&&(key==='updatedAt'||(location.table==='tasks'&&parents.has(location.id??'')&&key==='progress')))continue;
         fields(left[key],right[key],{...location,path:[...location.path,key]});
       }
     }else result.push({...location,...(left!==undefined?{before:left}:{}),...(right!==undefined?{after:right}:{})});
@@ -85,8 +86,30 @@ function preservesIntent(original:Change[],actual:Change[]):boolean {
   });
 }
 
+function laterTimestamp(previous:string,incoming:string){
+  // Imported timestamps may contain fractions finer than the desktop clock.
+  const parts=(value:string)=>{
+    const fraction=/[T ]\d\d:\d\d:\d\d\.(\d+)/i.exec(value)?.[1]??'';
+    const whole=fraction?value.replace('.'+fraction,''):value;
+    return {second:Date.parse(whole),fraction:fraction.replace(/0+$/,'')};
+  };
+  const a=parts(previous),b=parts(incoming);
+  return a.second>b.second||(a.second===b.second&&a.fraction>b.fraction);
+}
+
 export function prepareSync(data:Workspace,operation:Operation,actor:string,context:Context){
   const next=mutateWorkspace(data,operation.action,operation.payload,actor,operation.at,undefined,context);
+  // Preserve the activity's original time but never move a row's last edit backwards.
+  for(const table of rowTables){
+    const rows=entries(next.data[table as keyof Workspace]);
+    const written=rows.filter(row=>row.updatedAt===operation.at);
+    if(!written.length)continue;
+    const previous=new Map(entries(data[table as keyof Workspace]).map(row=>[rowId(table,row),row.updatedAt]));
+    for(const row of written){
+      const last=previous.get(rowId(table,row));
+      if(typeof last==='string'&&last!==operation.at&&laterTimestamp(last,operation.at))row.updatedAt=last;
+    }
+  }
   const cellChanges=cellHistory(data,next.data,operation.action,operation.payload);
   return {...next,activity:{...next.activity,...(cellChanges.length?{cellChanges}:{})},changes:diff(data,next.data)};
 }
@@ -111,8 +134,41 @@ function comparableChanges(operation:Operation):Change[]{
   });
 }
 
+// Rebase one pure insertion locally. Keep the signed operation intact, including
+// its generated step ID. Concurrent structural edits still require review.
+function rebaseStepInsertion(data:Workspace,operation:Operation):Operation {
+  const {payload,changes}=operation;
+  if(operation.action!=='save_procurement'||typeof payload.id!=='string')return operation;
+  const stepChanges=changes.filter(c=>c.table==='procurements'&&c.id===payload.id&&c.path[0]==='steps');
+  if(stepChanges.length!==1||stepChanges[0].path.length!==1)return operation;
+  const change=stepChanges[0];
+  const before=entries(change.before),after=entries(change.after);
+  const current=data.procurements.find(p=>p.id===payload.id)?.steps;
+  if(!current||!before.length||after.length!==before.length+1||equal(current,before)||equal(current,after))return operation;
+  if(!equal(current.map(s=>s.id),before.map(s=>s.id)))return operation;
+  const index=after.findIndex(s=>!current.some(old=>old.id===s.id));
+  if(index<0||!equal(after.filter((_,i)=>i!==index),before))return operation;
+  const submitted=entries(payload.steps);
+  if(submitted.length!==after.length)return operation;
+  const insert=(step:ObjectValue)=>[...current.slice(0,index),step,...current.slice(index)];
+  const rebased={...change,before:current,after:insert(after[index])};
+  return {...operation,payload:{...payload,steps:insert(submitted[index])},
+    changes:changes.map(c=>c===change?rebased:c)};
+}
+
 export function applySync(data:Workspace,operation:Operation,actor:string,context:Context){
   if(!Array.isArray(operation.changes)||operation.changes.length>8192)throw Error('待同步修改格式无效');
+  operation=rebaseStepInsertion(data,operation);
+  if(operation.action==='save_task'&&typeof operation.payload.id==='string'&&
+     operation.payload._explicitStatusDiff!==true&&typeof operation.payload.status==='string'){
+    const id=operation.payload.id;
+    const explicit=operation.changes.some(c=>c.table==='tasks'&&c.id===id&&equal(c.path,['status']));
+    // An old parent may already have lost its last child. Use the established
+    // field-conflict signal so the authority can return a rejection receipt.
+    if(!explicit&&data.tasks.find(t=>t.id===id)?.status!==operation.payload.status){
+      throw Error('关联记录或字段已变化，保留原修改供核对');
+    }
+  }
   const cellOperation=operation.action==='set_table_cell'||operation.action==='set_task_field';
   if(cellOperation)operation={...operation,changes:comparableChanges(operation)};
   let satisfied=operation.changes.length>0;

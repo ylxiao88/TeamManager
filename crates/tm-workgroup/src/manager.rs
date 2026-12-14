@@ -1655,7 +1655,12 @@ impl Manager {
                     self.maintenance(generation).await;
                 }
                 incoming=ep.accept()=>{let Some(incoming)=incoming else{break;};
-                    if !matches!(incoming.remote_addr(),iroh::endpoint::IncomingAddr::Ip(addr) if self.config().accepts_address(addr)){
+                    let bridge=match incoming.remote_addr(){
+                        iroh::endpoint::IncomingAddr::Ip(addr) if addr.ip().is_loopback()=>
+                            (*self.nas_service.lock().unwrap()).and_then(|pin|self.nas_inbox.bridge_ticket(pin,addr)),
+                        _=>None
+                    };
+                    if bridge.is_none() && !matches!(incoming.remote_addr(),iroh::endpoint::IncomingAddr::Ip(addr) if self.config().accepts_address(addr)){
                         tracing::warn!(target: "tm_workgroup::diagnostics", event = "incoming_rejected", stage = "transport_rejected", reason = "unaccepted_source_address");
                         incoming.refuse();continue;
                     }
@@ -1665,13 +1670,17 @@ impl Manager {
                             tracing::warn!(target: "tm_workgroup::diagnostics", event = "incoming_handshake_failed", stage = "transport_failed", reason = "handshake_failure_or_timeout");
                             return
                         }};
+                        if bridge.is_some() && conn.alpn()!=nas_tunnel::ALPN {
+                            conn.close(1u8.into(),b"NAS transport only");
+                            return;
+                        }
                         if conn.alpn() == nas_tunnel::ALPN {
                             drop(_permit);
                             let remote = DeviceId::from_bytes(*conn.remote_id().as_bytes());
                             let authorized = || manager.generation.load(Ordering::SeqCst) == generation
                                 && *manager.nas_service.lock().unwrap() == Some(remote)
                                 && manager.wire().is_ok();
-                            if !authorized() || manager.nas_inbox.accept(conn.clone(), authorized).await.is_err() {
+                            if !authorized() || manager.nas_inbox.accept_from(conn.clone(), authorized,bridge).await.is_err() {
                                 conn.close(1u8.into(), b"NAS rejected");
                             }
                             return;
@@ -2221,6 +2230,48 @@ mod tests {
         assert!(queue.due(&admin.state().unwrap(), service).is_empty());
         assert!(queue.due(&roster, service).is_empty());
         for node in [a, b, admin] { node.stop().await.unwrap(); }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn nas_bridge_uses_production_source_filter() {
+        use crate::ipv4_path::tests::mapping;
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let peer = new_admin();
+            {
+                let mut config = peer.config.lock().unwrap();
+                config.advertised_ip = None;
+                config.bind_ip = std::net::Ipv6Addr::UNSPECIFIED;
+            }
+            peer.start().await.unwrap();
+            peer.create("test".into(), "member".into()).await.unwrap();
+            peer.config.lock().unwrap().allow_loopback = false;
+            let client = peer.direct_endpoint().unwrap();
+            let nas = Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0").unwrap()
+                .bind().await.unwrap();
+            let id = DeviceId::from_bytes(*nas.id().as_bytes());
+            peer.set_nas_service(Some(id));
+            let a = mapping(&client).await;
+            let b = mapping(&nas).await;
+            let aa = a.address;
+            let ca = a.bridge(b.address).await.unwrap();
+            let cb = b.bridge(aa).await.unwrap();
+            let source = ca.local;
+            assert!(!peer.config().accepts_address(source));
+            let guard = peer.nas_inbox.test_route(id, ca);
+            let dest = nas_tunnel::destination(peer.key.device_id(), vec![cb.local]).unwrap();
+            let conn = nas.connect(dest, nas_tunnel::ALPN).await.unwrap();
+            nas_tunnel::announce_callback(&conn).await.unwrap();
+            while peer.nas_inbox.active(id).is_none() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            drop(guard);
+            assert!(peer.nas_inbox.bridge_ticket(id, source).is_none());
+            peer.stop().await.unwrap();
+            nas.close().await;
+        }).await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
