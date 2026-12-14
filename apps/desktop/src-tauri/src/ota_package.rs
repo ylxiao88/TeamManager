@@ -79,8 +79,9 @@ impl Manifest {
         } else {
             "teammanager/nsis-release/1"
         };
+        let suffix=if option_env!("TM_NAS_UPDATE_CHANNEL")==Some("beta"){"/beta"}else{""};
         format!(
-            "{domain}\n{}\n{}\n{}\n{}",
+            "{domain}{suffix}\n{}\n{}\n{}\n{}",
             self.version, self.platform, self.size, self.digest
         )
         .into_bytes()

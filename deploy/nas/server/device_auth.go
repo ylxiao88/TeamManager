@@ -80,6 +80,13 @@ func (c *challenges) consume(id, nonce string, expires int64) bool {
 }
 func (s *workspaceSync) deviceAccount(id string) string {
 	if validDeviceID(id) {
+		if s.peerFile != "" {
+			members, err := s.readMembers()
+			if err == nil && members[id] {
+				return "@device"
+			}
+			return ""
+		}
 		for account, devices := range s.accounts {
 			if devices[id] {
 				return account

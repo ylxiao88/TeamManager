@@ -1,5 +1,6 @@
 //! Encrypted, non-retained address hints only. The public broker is untrusted.
 use crate::discovery::Hint;
+use crate::ipv4_path::{self, Mapping, Path};
 use curve25519_dalek::edwards::CompressedEdwardsY;
 use iroh::Endpoint;
 use ring::{aead, digest, hmac};
@@ -29,7 +30,8 @@ fn invalid() -> io::Error {
     ErrorKind::InvalidData.into()
 }
 fn public(a: &SocketAddr) -> bool {
-    matches!(a, SocketAddr::V6(v) if v.ip().segments()[0] & 0xe000 == 0x2000 && v.ip().segments()[..2] != [0x2001,0xdb8] && v.scope_id()==0 && v.port()!=0)
+    (ipv4_path::public(a) && a.port() >= 1024)
+        || matches!(a, SocketAddr::V6(v) if v.ip().segments()[0] & 0xe000 == 0x2000 && v.ip().segments()[..2] != [0x2001,0xdb8] && v.scope_id()==0 && v.port()!=0)
 }
 struct Channel {
     topic: String,
@@ -88,6 +90,14 @@ impl Channel {
         })
     }
     fn seal(&self, local: &DeviceKey, addresses: &[SocketAddr]) -> Result<Vec<u8>> {
+        self.seal_bound(local, addresses, &[])
+    }
+    fn seal_bound(
+        &self,
+        local: &DeviceKey,
+        addresses: &[SocketAddr],
+        request: &[u8],
+    ) -> Result<Vec<u8>> {
         let candidates: Vec<_> = addresses.iter().copied().filter(public).collect();
         let hint = Hint::callback(local, self.to, &candidates).ok_or_else(invalid)?;
         let mut body = serde_json::to_vec(&hint)?;
@@ -96,7 +106,7 @@ impl Channel {
         self.key
             .seal_in_place_append_tag(
                 aead::Nonce::assume_unique_for_key(nonce),
-                aead::Aad::from(self.topic.as_bytes()),
+                aead::Aad::from([self.topic.as_bytes(), request].concat()),
                 &mut body,
             )
             .map_err(|_| invalid())?;
@@ -107,6 +117,9 @@ impl Channel {
         Ok(packet)
     }
     fn open(&mut self, packet: &[u8]) -> Option<Vec<SocketAddr>> {
+        self.open_bound(packet, &[])
+    }
+    fn open_bound(&mut self, packet: &[u8], request: &[u8]) -> Option<Vec<SocketAddr>> {
         let mut header = vec![];
         string(&mut header, &self.topic);
         let payload = packet.strip_prefix(header.as_slice())?;
@@ -114,7 +127,11 @@ impl Channel {
         let mut body = payload[12..].to_vec();
         let plain = self
             .key
-            .open_in_place(nonce, aead::Aad::from(self.topic.as_bytes()), &mut body)
+            .open_in_place(
+                nonce,
+                aead::Aad::from([self.topic.as_bytes(), request].concat()),
+                &mut body,
+            )
             .ok()?;
         let h: Hint = serde_json::from_slice(plain).ok()?;
         if h.device != self.from
@@ -231,48 +248,125 @@ async fn connect(pairs: &[Pair], source: Option<IpAddr>) -> Result<Stream> {
     }
     Ok(s)
 }
-pub(crate) fn addresses(ep: &Endpoint) -> Vec<SocketAddr> {
-    ep.addr().ip_addrs().copied().filter(public).collect()
+fn addresses(ep: &Endpoint) -> Vec<SocketAddr> {
+    ep.addr()
+        .ip_addrs()
+        .copied()
+        .filter(|a| a.is_ipv6() && public(a))
+        .collect()
+}
+pub(crate) fn routes(ep: &Endpoint, source: Option<IpAddr>) -> Vec<SocketAddr> {
+    let mut routes = addresses(ep);
+    if !source.is_some_and(|a| a.is_ipv6())
+        && ep
+            .bound_sockets()
+            .iter()
+            .any(|a| a.is_ipv4() && a.ip().is_unspecified())
+    {
+        routes.extend(
+            source
+                .map(|ip| SocketAddr::new(ip, 0))
+                .or_else(ipv4_path::route),
+        );
+    }
+    routes
 }
 pub(crate) async fn request(
     key: &DeviceKey,
     ep: &Endpoint,
     peer: DeviceId,
     source: Option<IpAddr>,
-) -> Result<Vec<SocketAddr>> {
+    try_v4: bool,
+) -> Result<(Vec<SocketAddr>, Option<Path>)> {
     let mut pair = Pair::new(key, peer)?;
-    let packet = pair.tx.seal(key, &addresses(ep))?;
-    let mut stream = connect(std::slice::from_ref(&pair), source).await?;
+    let mut addrs = addresses(ep);
+    let try_v4 = try_v4 && ipv4_path::stun_enabled();
+    if addrs.is_empty() && !ipv4_path::stun_enabled(){return Err(ErrorKind::AddrNotAvailable.into())}
+    let bind = source
+        .or_else(|| (try_v4 || addrs.is_empty()).then_some(std::net::Ipv4Addr::UNSPECIFIED.into()));
+    let mut stream = connect(std::slice::from_ref(&pair), bind).await?;
+    let mapping = if try_v4 || addrs.is_empty() {
+        match Mapping::discover(ep, source).await {
+            Ok(m) => {
+                addrs = vec![m.address];
+                Some(m)
+            }
+            Err(e) if addrs.is_empty() => return Err(e),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let packet = pair.tx.seal(key, &addrs)?;
     send(&mut stream, 0x30, &packet).await?;
     loop {
         let (kind, body) = read(&mut stream).await?;
-        if kind == 0x30
-            && let Some(addrs) = pair.rx.open(&body)
+        if kind != 0x30 {
+            continue;
+        }
+        if let Some(m) = mapping.as_ref() {
+            // Bind the encrypted answer to this exact request, including its random nonce.
+            if let Some(v) = pair.rx.open_bound(&body, &packet)
+                && let [peer] = v.as_slice()
+                && peer.is_ipv4()
+            {
+                if *peer == m.address {
+                    return Err(invalid());
+                }
+                let path = mapping.ok_or_else(invalid)?.open(*peer).await?;
+                return Ok((vec![path.local], Some(path)));
+            }
+        } else if let Some(v) = pair.rx.open(&body)
+            && v.iter().all(SocketAddr::is_ipv6)
         {
-            return Ok(addrs);
+            return Ok((v, None));
         }
     }
 }
 pub async fn listen(
     key: Arc<DeviceKey>,
     ep: Endpoint,
-    peers: Vec<DeviceId>,
+    mut peers: tokio::sync::watch::Receiver<Vec<DeviceId>>,
     offer: impl Fn(DeviceId, Vec<SocketAddr>),
+    live: impl Fn(DeviceId, SocketAddr) -> bool,
 ) {
-    let mut pairs: Vec<_> = peers
-        .into_iter()
-        .filter_map(|id| Pair::new(&key, id).ok())
-        .collect();
-    if pairs.is_empty() {
-        return;
-    }
+    let mut pairs: Vec<Pair> = Vec::new();
+    let mut paths = std::collections::HashMap::<DeviceId, ipv4_path::Paths>::new();
     while !ep.is_closed() {
-        let result: Result<()> = async {
+        let devices=peers.borrow_and_update().clone();
+        paths.retain(|id,_|devices.contains(id));
+        pairs.retain(|p|devices.contains(&p.rx.from));
+        for id in devices {
+            if !pairs.iter().any(|p|p.rx.from==id) && let Ok(pair)=Pair::new(&key,id){
+                pairs.push(pair);
+            }
+        }
+        let subscription = async {
+            if pairs.is_empty(){return Err(invalid())}
             let mut stream = timeout(Duration::from_secs(15), connect(&pairs, None)).await??;
             eprintln!("Encrypted address listener subscribed");
             let mut waiting = false;
+            let mut probes =
+                tokio::task::JoinSet::<(usize, Vec<u8>, SocketAddr, Result<Mapping>)>::new();
+            let mut pending = std::collections::HashSet::new();
             loop {
-                match timeout(Duration::from_secs(18), stream.read_u8()).await {
+                let frame = tokio::select! {
+                    value=timeout(Duration::from_secs(18),stream.read_u8())=>value,
+                    Some(result)=probes.join_next(),if !probes.is_empty()=>{
+                        let (index,body,remote,mapping)=result.map_err(io::Error::other)?;
+                        pending.remove(&index);
+                        let p=&pairs[index];
+                        if let Ok(mapping)=mapping
+                            && let Ok(reply)=p.tx.seal_bound(&key,&[mapping.address],&body)
+                            && mapping.address!=remote
+                            && let Ok(path)=mapping.open(remote).await
+                            && paths.entry(p.rx.from).or_default().add(path,|addr|live(p.rx.from,addr)) {
+                            send(&mut stream,0x30,&reply).await?;
+                        }
+                        continue
+                    }
+                };
+                match frame {
                     Err(_) if !waiting => {
                         send(&mut stream, 0xc0, &[]).await?;
                         waiting = true;
@@ -284,8 +378,28 @@ pub async fn listen(
                         if kind != 0x30 {
                             continue;
                         }
-                        for p in &mut pairs {
+                        for (index, p) in pairs.iter_mut().enumerate() {
                             if let Some(addrs) = p.rx.open(&body) {
+                                if let [remote] = addrs.as_slice()
+                                    && remote.is_ipv4()
+                                {
+                                    if ipv4_path::stun_enabled() && pending.len() < 8 && pending.insert(index) {
+                                        let ep = ep.clone();
+                                        let remote = *remote;
+                                        probes.spawn(async move {
+                                            (
+                                                index,
+                                                body,
+                                                remote,
+                                                Mapping::discover(&ep, None).await,
+                                            )
+                                        });
+                                    }
+                                    break;
+                                }
+                                if !addrs.iter().all(SocketAddr::is_ipv6) {
+                                    break;
+                                }
                                 offer(p.rx.from, addrs);
                                 if let Ok(packet) = p.tx.seal(&key, &addresses(&ep)) {
                                     send(&mut stream, 0x30, &packet).await?;
@@ -297,8 +411,12 @@ pub async fn listen(
                     }
                 }
             }
-        }
-        .await;
+        };
+        let result:Result<()>=tokio::select!{
+            changed=peers.changed()=>{if changed.is_err(){return} continue},
+            result=subscription=>result,
+            _=ep.closed()=>return,
+        };
         if let Err(e) = result {
             eprintln!("Address listener retry: {:?}", e.kind())
         }
@@ -309,6 +427,31 @@ pub async fn listen(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mapped_reply_only_opens_for_original_request() {
+        let a = DeviceKey::generate();
+        let b = DeviceKey::generate();
+        let mut client = Pair::new(&a, b.device_id()).unwrap();
+        let mut server = Pair::new(&b, a.device_id()).unwrap();
+        let addr = "8.8.8.8:34789".parse().unwrap();
+        let req = client.tx.seal(&a, &[addr]).unwrap();
+        assert_eq!(server.rx.open(&req), Some(vec![addr]));
+        let reply = server.tx.seal_bound(&b, &[addr], &req).unwrap();
+        assert!(client.rx.open(&reply).is_none());
+        let next = client.tx.seal(&a, &[addr]).unwrap();
+        assert!(client.rx.open_bound(&reply, &next).is_none());
+        assert_eq!(client.rx.open_bound(&reply, &req), Some(vec![addr]));
+        assert!(client.rx.open_bound(&reply, &req).is_none());
+        for a in [
+            "100.64.0.1:5555",
+            "127.0.0.1:5555",
+            "192.0.2.1:5555",
+            "8.8.8.8:80",
+            "10.1.2.3:4321",
+        ] {
+            assert!(!public(&a.parse().unwrap()));
+        }
+    }
     #[test]
     fn private_pair_rejects_replays_tampering_wrong_direction_and_wrong_identity() {
         let a = DeviceKey::generate();

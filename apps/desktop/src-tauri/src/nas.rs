@@ -193,6 +193,7 @@ pub(crate) struct Connection {
     base: Url,
     settings: Arc<Settings>,
     signer: Option<Arc<tm_identity::device_key::DeviceKey>>,
+    beta_signer: Option<Arc<tm_identity::device_key::DeviceKey>>,
     _forward: Option<Arc<Forward>>,
     _network: tokio::sync::OwnedRwLockReadGuard<()>,
 }
@@ -329,6 +330,7 @@ impl Connection {
         if loopback(&base) {
             builder = builder.no_proxy();
         }
+        let mut beta_device_auth = false;
         if let Some(digest) = &settings.ca_sha256 {
             if base.scheme() != "https" {
                 return Err(error("私有 CA 证书需要 HTTPS 地址", false));
@@ -343,6 +345,12 @@ impl Connection {
                 return Err(error("私有 CA 证书已变化，请重新导入可信证书", false));
             }
             builder = builder.tls_certs_only(parse_ca(&pem)?);
+            beta_device_auth = option_env!("TM_NAS_UPDATE_CHANNEL")==Some("beta") &&
+                option_env!("TM_NAS_PUBLIC_PROFILE")
+                    .and_then(|s|serde_json::from_str::<PublicProfile>(s).ok())
+                    .is_some_and(|p| p.group == settings.group_id &&
+                        settings.tunnel.as_ref().is_none_or(|t| t.device_id == p.service) &&
+                        same_ca_set(&pem, p.ca.as_bytes()));
         }
         let client = builder
             .build()
@@ -374,6 +382,7 @@ impl Connection {
             client,
             base,
             signer: (settings.password.is_empty() && settings.username==state.device_key.device_id().to_string() && settings.tunnel.is_some()).then(||state.device_key.clone()),
+            beta_signer: beta_device_auth.then(||state.device_key.clone()),
             settings,
             _forward: forward,
             _network: permit,
@@ -451,10 +460,15 @@ impl Connection {
 
     pub(crate) async fn get_update(&self, release: &str) -> IpcResult<RequestBuilder> {
         let segments = std::iter::once("updates")
+            .chain((option_env!("TM_NAS_UPDATE_CHANNEL")==Some("beta")).then_some("beta"))
             .chain(release.split('/'))
             .collect::<Vec<_>>();
-        Ok(self.authenticated(reqwest::Method::GET, &segments,&[]).await?
-            .header(header::ACCEPT_ENCODING, "identity"))
+        let request=if let Some(key)=&self.beta_signer{
+            self.device_authenticated(key,reqwest::Method::GET,&segments,&[]).await?
+        }else{
+            self.authenticated(reqwest::Method::GET,&segments,&[]).await?
+        };
+        Ok(request.header(header::ACCEPT_ENCODING, "identity"))
     }
 
     // HEAD on the recovery index checks the same account/device ACL as PUT.
@@ -504,6 +518,14 @@ impl Connection {
             status => Err(http_error(status)),
         }
     }
+}
+
+fn same_ca_set(a: &[u8], b: &[u8]) -> bool {
+    use rustls::pki_types::{CertificateDer, pem::PemObject};
+    let decode = |pem: &[u8]| CertificateDer::pem_slice_iter(pem)
+        .map(|c| c.map(|der| der.as_ref().to_vec()))
+        .collect::<Result<std::collections::BTreeSet<_>, _>>();
+    matches!((decode(a), decode(b)), (Ok(x), Ok(y)) if !x.is_empty() && x == y)
 }
 
 fn parse_ca(pem: &[u8]) -> IpcResult<Vec<Certificate>> {
@@ -1512,6 +1534,14 @@ pub(crate) async fn run_workspace_exchanges(state: &AppState) {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn beta_ca_matches_der_not_pem_formatting() {
+        let a = "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
+        let b = a.replace("AQID", "BAUG");
+        assert!(super::same_ca_set(a.as_bytes(), a.replace('\n', "\r\n").as_bytes()));
+        assert!(!super::same_ca_set(a.as_bytes(), format!("{a}{b}").as_bytes()));
+        assert!(!super::same_ca_set(b"", b""));
+    }
     use super::*;
     use std::{
         io::{BufRead, BufReader, Read, Write},
@@ -2093,7 +2123,7 @@ async fn signed_production_readback(){
     let conn=Connection{
         client:Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none())
             .tls_certs_only(parse_ca(profile.ca.as_bytes()).unwrap()).timeout(Duration::from_secs(150)).build().unwrap(),
-        base,settings:Arc::new(settings),signer:Some(Arc::new(signer)),_forward:channel,_network:Arc::new(tokio::sync::RwLock::new(())).read_owned().await
+        base,settings:Arc::new(settings),signer:Some(Arc::new(signer)),beta_signer:None,_forward:channel,_network:Arc::new(tokio::sync::RwLock::new(())).read_owned().await
     };
     let bytes=serde_json::to_vec(&serde_json::json!({"device":profile.admin,"version":[0,0],"known":[],"operations":[]})).unwrap();
     let reply=conn.authenticated(reqwest::Method::POST,&["sync",&profile.group],&bytes).await.unwrap()
@@ -2101,6 +2131,10 @@ async fn signed_production_readback(){
     let doc:serde_json::Value=serde_json::from_slice(&reply.bytes().await.unwrap()).unwrap();
     let roster:serde_json::Value=serde_json::from_str(doc["roster"].as_str().unwrap()).unwrap();
     assert_eq!(roster["admin"],profile.admin.to_string());
+    if std::env::var("TM_SIGNED_SHA").as_deref() == Ok("preflight") {
+        assert!(remote.is_none());
+        return;
+    }
     let raw=doc["base"].as_str().unwrap();
     let base:serde_json::Value=serde_json::from_str(raw).unwrap();
     eprintln!("device-only readback roster={} revision={} sha256={}",roster["revision"],base["revision"],ota_package::hash(raw.as_bytes()).unwrap());

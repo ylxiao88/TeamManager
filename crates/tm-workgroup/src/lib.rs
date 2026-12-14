@@ -5,6 +5,7 @@ mod edit_presence;
 mod manager;
 pub mod nas_tunnel;
 pub mod rendezvous;
+mod ipv4_path;
 mod model;
 mod secret;
 pub use content::{ContentPeer, ContentRequest, ContentService};

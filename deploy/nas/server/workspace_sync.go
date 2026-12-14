@@ -172,6 +172,7 @@ func (s workspaceState) archiveSigned() bool {
 }
 
 type workspaceSync struct {
+	peerFile   string
 	deviceAuth *challenges
 	admin      string
 	accounts   map[string]map[string]bool
@@ -444,6 +445,9 @@ func (s *workspaceSync) syncPublishedState() error {
 
 func (s *workspaceSync) exchange(w http.ResponseWriter, r *http.Request, account, group string) {
 	devices := s.accounts[account]
+	if s.peerFile != "" && account == "@device" && s.deviceAuth != nil && r.Header.Get("X-TM-Device") != "" {
+		devices = map[string]bool{r.Header.Get("X-TM-Device"): true}
+	}
 	if len(devices) == 0 {
 		http.Error(w, "This account cannot use workspace sync", http.StatusForbidden)
 		return

@@ -1220,7 +1220,7 @@ mod tests {
         assert!(
             windows
                 .signing_bytes()
-                .starts_with(b"teammanager/nsis-release/1\n")
+                .starts_with(if option_env!("TM_NAS_UPDATE_CHANNEL")==Some("beta") { b"teammanager/nsis-release/1/beta\n" } else { b"teammanager/nsis-release/1\n" })
         );
         assert!(linux.verify(publisher().unwrap(), win_platform).is_err());
         admin
@@ -1307,7 +1307,7 @@ mod tests {
         bundle.extend_from_slice(&payload);
         let expected_bundle = bundle.clone();
         let (base, server) = mock_server(5, move |index, headers, _, stream| {
-            assert!(headers.starts_with("GET /tm/updates/linux-x86_64/release.tmupdate "));
+            assert!(headers.starts_with(if option_env!("TM_NAS_UPDATE_CHANNEL")==Some("beta") {"GET /tm/updates/beta/linux-x86_64/release.tmupdate "}else{"GET /tm/updates/linux-x86_64/release.tmupdate "}));
             if [0, 1, 3].contains(&index) {
                 let prefix = 4 + HEADER_LIMIT;
                 assert!(headers.contains(&format!("range: bytes=0-{}", prefix - 1)));
@@ -1407,7 +1407,7 @@ mod tests {
         bundle.extend_from_slice(&payload);
         let expected = bundle.clone();
         let (base, server) = mock_server(3, move |index, headers, _, stream| {
-            assert!(headers.starts_with("GET /tm/updates/linux-x86_64/release.tmupdate "));
+            assert!(headers.starts_with(if option_env!("TM_NAS_UPDATE_CHANNEL")==Some("beta") {"GET /tm/updates/beta/linux-x86_64/release.tmupdate "}else{"GET /tm/updates/linux-x86_64/release.tmupdate "}));
             let prefix = 4 + HEADER_LIMIT;
             match index {
                 0 => stream

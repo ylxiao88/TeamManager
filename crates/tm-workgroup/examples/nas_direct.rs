@@ -175,7 +175,7 @@ fn remember(state: &Path, known: &Mutex<Observations>, peer: DeviceId, address: 
 struct State {
     path: PathBuf,
     public: DeviceId,
-    allowed: Peers,
+    allowed: Mutex<Peers>,
     known: Mutex<Observations>,
     offered: Mutex<BTreeMap<DeviceId, Vec<OfferedAddress>>>,
     live: Mutex<Connections>,
@@ -201,7 +201,7 @@ impl State {
                 }
             }
         }
-        for address in &self.allowed[&peer] {
+        for address in self.allowed.lock().unwrap().get(&peer).into_iter().flatten() {
             if !addresses.contains(address) {
                 addresses.push(*address);
             }
@@ -214,7 +214,7 @@ impl State {
         let now = age_limit();
         let mut offered = self.offered.lock().unwrap();
         for (peer, address) in hints {
-            if !self.allowed.contains_key(&peer)
+            if !self.allowed.lock().unwrap().contains_key(&peer)
                 || !valid_candidate(address)
                 || address.ip().is_loopback()
             {
@@ -276,14 +276,18 @@ impl State {
         }
     }
 
-    async fn serve(self: Arc<Self>, conn: Connection, callback: bool) {
+    async fn serve(self: Arc<Self>, conn: Connection) {
         let peer = DeviceId::from_bytes(*conn.remote_id().as_bytes());
-        if conn.alpn() != ALPN || !self.allowed.contains_key(&peer) {
+        if conn.alpn() != ALPN {
             conn.close(1u8.into(), b"unregistered NAS client");
             return;
         }
         {
             let mut live = self.live.lock().unwrap();
+            if !self.allowed.lock().unwrap().contains_key(&peer) {
+                conn.close(1u8.into(), b"unregistered NAS client");
+                return;
+            }
             let connections = live.entry(peer).or_default();
             connections.retain(|connection| connection.close_reason().is_none());
             if connections.len() >= MAX_PEER_CONNECTIONS {
@@ -292,7 +296,9 @@ impl State {
             }
             connections.push(conn.clone());
         }
-        let ready = !callback || announce_callback(&conn).await.is_ok();
+        // Confirm allowlist and connection capacity before a roaming client
+        // switches away from an existing session.
+        let ready = announce_callback(&conn).await.is_ok();
         if ready {
             self.bridge_and_learn(conn.clone(), peer).await;
         } else {
@@ -396,7 +402,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let state = Arc::new(State {
         path,
         public,
-        allowed,
+        allowed: Mutex::new(allowed),
         known: Mutex::new(known),
         offered: Mutex::new(BTreeMap::new()),
         live: Mutex::new(BTreeMap::new()),
@@ -409,7 +415,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .relay_mode(RelayMode::Disabled)
         .clear_ip_transports()
         .bind_addr((Ipv4Addr::UNSPECIFIED, port))?
-        .bind_addr((Ipv6Addr::UNSPECIFIED, port))?
+        .bind_addr_with_opts(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+            iroh::endpoint::BindOpts::default().set_is_required(false))?
         .transport_config(
             QuicTransportConfig::builder()
                 .keep_alive_interval(Duration::from_secs(15))
@@ -418,13 +425,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .bind()
         .await?;
     println!("TeamManager NAS public device ID {public}. Direct UDP service port {port}.");
+    let (members,devices)=tokio::sync::watch::channel(state.allowed.lock().unwrap().keys().copied().collect());
     if std::env::var("TM_NAS_SIGNALS").as_deref() == Ok("1") {
         let broker = state.clone();
-        let devices = state.allowed.keys().copied().collect();
+        let active = state.clone();
         let ep = endpoint.clone();
         tokio::spawn(async move {
             tm_workgroup::rendezvous::listen(key, ep, devices, move |peer, addresses| {
                 broker.offer(addresses.into_iter().map(|a| (peer, a)).collect());
+            },move |peer,addr|{
+                active.live.lock().unwrap().get(&peer).is_some_and(|connections|
+                    connections.iter().any(|conn|conn.close_reason().is_none() &&
+                        conn.paths().iter().any(|path|path.remote_addr()==&TransportAddr::Ip(addr))))
             }).await;
         });
     }
@@ -447,7 +459,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     let result = tokio::time::timeout(CONNECTION_TIMEOUT, accepted).await;
                     drop(permit);
                     if let Ok(Ok(conn)) = result {
-                        state.serve(conn, false).await;
+                        state.serve(conn).await;
                     }
                 });
             }
@@ -455,13 +467,30 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 if let Some(Ok((peer, connection))) = result {
                     dialing.remove(&peer);
                     if let Some(conn) = connection {
-                        sessions.spawn(state.clone().serve(conn, true));
+                        sessions.spawn(state.clone().serve(conn));
                     }
                 }
             }
             _ = sessions.join_next(), if !sessions.is_empty() => {}
             _ = retry.tick() => {
-                for peer in state.allowed.keys().copied() {
+                // Reload a complete, atomically replaced directory entry only.
+                // Do not interrupt unaffected authenticated connections.
+                if let Ok(next)=peers(&config) && !next.contains_key(&public)
+                    && next!=*state.allowed.lock().unwrap() {
+                    let ids:Vec<_>=next.keys().copied().collect();
+                    *state.allowed.lock().unwrap()=next;
+                    state.live.lock().unwrap().retain(|id,conns|{
+                        if ids.contains(id){return true}
+                        for conn in conns {conn.close(1u8.into(),b"NAS access revoked");}
+                        false
+                    });
+                    state.known.lock().unwrap().retain(|id,_|ids.contains(id));
+                    state.offered.lock().unwrap().retain(|id,_|ids.contains(id));
+                    members.send_replace(ids);
+                    eprintln!("NAS membership reloaded");
+                }
+                let ids:Vec<_>=state.allowed.lock().unwrap().keys().copied().collect();
+                for peer in ids {
                     if dialing.contains(&peer) { continue; }
                     let active = state.current_paths(peer);
                     if active.len() >= MAX_PEER_CONNECTIONS { continue; }

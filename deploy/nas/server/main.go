@@ -33,6 +33,8 @@ func run(args []string) error {
 		return errors.New("expected init, serve, probe, smoke, new-account, or new-archive-key")
 	}
 	switch args[0] {
+	case "publish":
+		return publishRelease(args[1:])
 	case "init":
 		return initialize(args[1:])
 	case "serve":
@@ -90,6 +92,15 @@ func serve(args []string) error {
 		return fmt.Errorf("clean interrupted uploads: %w", err)
 	}
 	handler := newService(accounts, *updates, *backups, limits)
+	if key := os.Getenv("TM_UPDATE_PUBLISHER"); key != "" {
+		handler.catalog, err = newCatalog(*updates, key)
+		if err != nil {
+			return err
+		}
+		if _, err = handler.catalog.current("stable"); err != nil {
+			log.Printf("stable updates unavailable: %v", err)
+		}
+	}
 	if admin := os.Getenv("TM_SYNC_ADMIN"); admin != "" {
 		archive, err := readArchiveConfig(admin, *archiveKey, *archivePermit)
 		if err != nil {
@@ -98,6 +109,15 @@ func serve(args []string) error {
 		handler.workspace, err = newWorkspaceSync(*backups, admin, os.Getenv("TM_SYNC_ACCOUNTS"), accounts, archive)
 		if err != nil {
 			return err
+		}
+		if file := os.Getenv("TM_NAS_PEERS"); file != "" {
+			if handler.workspace.deviceAuth == nil {
+				return errors.New("live membership requires device authentication")
+			}
+			handler.workspace.peerFile = file
+			if _, err := handler.workspace.readMembers(); err != nil {
+				return err
+			}
 		}
 	} else if *archiveKey != "" || *archivePermit != "" {
 		return errors.New("workspace archive requires TM_SYNC_ADMIN")

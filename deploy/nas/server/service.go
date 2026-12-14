@@ -34,6 +34,7 @@ func (l backupLimits) valid() bool {
 }
 
 type service struct {
+	catalog          *releaseCatalog
 	accounts         map[string]accountCredentials
 	updates, backups string
 	limits           backupLimits
@@ -66,11 +67,42 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		update = "release.tmupdate"
 	case "/updates/linux-x86_64/release.tmupdate":
 		update = "linux-x86_64/release.tmupdate"
+	case "/updates/beta/release.tmupdate", "/updates/beta/linux-x86_64/release.tmupdate":
+		if s.catalog != nil {
+			update = strings.TrimPrefix(path, "/updates/")
+		}
 	}
 	backup := backupPath.FindStringSubmatch(path)
 	recovery := recoveryPath.FindStringSubmatch(path)
 	var syncGroup []string
 	if s.workspace != nil {
+		if s.workspace.peerFile != "" && path != "/device-challenge" {
+			if strings.HasPrefix(update, "beta/") && r.Header.Get("X-TM-Device") == "" {
+				http.Error(w, "Beta requires an authenticated workspace device", http.StatusUnauthorized)
+				return
+			}
+			members, err := s.workspace.readMembers()
+			if err != nil {
+				http.Error(w, "Membership unavailable", 503)
+				return
+			}
+			if id := r.Header.Get("X-TM-Device"); id != "" && !members[id] {
+				http.Error(w, "Device authentication failed", 401)
+				return
+			}
+			if user, _, ok := r.BasicAuth(); ok {
+				for id := range s.workspace.accounts[user] {
+					if !members[id] {
+						http.Error(w, "Access revoked", 403)
+						return
+					}
+				}
+				if backup != nil && !members[backup[1]] || recovery != nil && !members[recovery[1]] {
+					http.Error(w, "Access revoked", 403)
+					return
+				}
+			}
+		}
 		syncGroup = workspaceSyncPath.FindStringSubmatch(path)
 		if syncGroup == nil && s.workspace.archive != nil {
 			syncGroup = workspaceArchivePath.FindStringSubmatch(path)
@@ -158,6 +190,26 @@ func requireMethod(w http.ResponseWriter, r *http.Request, allowed ...string) bo
 }
 
 func (s *service) serveUpdate(w http.ResponseWriter, r *http.Request, relative string) {
+	if s.catalog != nil {
+		channel := "stable"
+		if strings.HasPrefix(relative, "beta/") {
+			channel = "beta"
+			relative = strings.TrimPrefix(relative, "beta/")
+		}
+		pair, err := s.catalog.current(channel)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		pkg := pair.windows
+		if relative == "linux-x86_64/release.tmupdate" {
+			pkg = pair.linux
+		}
+		w.Header().Set("ETag", `"`+pkg.hash+`"`)
+		w.Header().Set("X-TM-Version", pair.version)
+		http.ServeContent(w, r, "release.tmupdate", pkg.modified, bytes.NewReader(pkg.data))
+		return
+	}
 	path := filepath.Join(s.updates, filepath.FromSlash(relative))
 	directory, err := os.Lstat(filepath.Dir(path))
 	if err != nil || !directory.IsDir() {
