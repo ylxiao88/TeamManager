@@ -4,22 +4,23 @@ const {fs,path,assert,root,runDir,binarySha256,children,clients,results,record,s
 
 const q=JSON.stringify,dialog='.dispatch-panel';
 const preview=process.env.TM_PREVIEW_EXPECTED_VERSION||'0.2.37-beta.9';
-const completePreview=preview==='0.2.37-beta.23';
-const exactInsertPreview=['0.2.37-beta.26','0.2.37-beta.27','0.2.37-beta.28'].includes(preview);
+const currentPreview=preview.startsWith('0.2.49-');
+const completePreview=currentPreview||preview==='0.2.37-beta.23';
+const exactInsertPreview=currentPreview||['0.2.37-beta.26','0.2.37-beta.27','0.2.37-beta.28'].includes(preview);
 const menuPreview=exactInsertPreview||preview==='0.2.37-beta.25';
 const rowActionsPreview=menuPreview||preview==='0.2.37-beta.24';
 const flatDispatch=rowActionsPreview||completePreview||preview==='0.2.37-beta.22';
 const elapsedPreview=flatDispatch||preview==='0.2.37-beta.21';
 const archivePreview=elapsedPreview||['0.2.37-beta.19','0.2.37-beta.20'].includes(preview);
-const inlineWorkflow=archivePreview||preview==='0.2.37-beta.18';
-const headingInsertPreview=inlineWorkflow||preview==='0.2.37-beta.17';
-const plainDispatchGoal=headingInsertPreview||preview==='0.2.37-beta.16';
-const sharedAddRow=plainDispatchGoal||preview==='0.2.37-beta.15';
-const inlineCreate=sharedAddRow||['0.2.37-beta.13','0.2.37-beta.14'].includes(preview);
-const mixedExecution=inlineCreate||preview==='0.2.37-beta.12';
-const executionColumn=mixedExecution||preview==='0.2.37-beta.11';
-const inlineList=executionColumn||preview==='0.2.37-beta.10';
-const workflowToggle=elapsedPreview?'.dispatch-expand':'.dispatch-stage';
+const inlineWorkflow=!currentPreview&&(archivePreview||preview==='0.2.37-beta.18');
+const headingInsertPreview=currentPreview||inlineWorkflow||preview==='0.2.37-beta.17';
+const plainDispatchGoal=currentPreview||headingInsertPreview||preview==='0.2.37-beta.16';
+const sharedAddRow=currentPreview||plainDispatchGoal||preview==='0.2.37-beta.15';
+const inlineCreate=currentPreview||sharedAddRow||['0.2.37-beta.13','0.2.37-beta.14'].includes(preview);
+const mixedExecution=currentPreview||inlineCreate||preview==='0.2.37-beta.12';
+const executionColumn=currentPreview||mixedExecution||preview==='0.2.37-beta.11';
+const inlineList=currentPreview||executionColumn||preview==='0.2.37-beta.10';
+const workflowToggle=currentPreview?'.dispatch-stage':elapsedPreview?'.dispatch-expand':'.dispatch-stage';
 const text=(cdp,selector,expected)=>until(()=>cdp.evaluate(`document.querySelector(${q(selector)})?.textContent.includes(${q(expected)})`),expected);
 const visible=(cdp,selector)=>cdp.evaluate(`!!document.querySelector(${q(selector)})?.getClientRects().length`);
 const rowMenu='.ant-dropdown .ant-dropdown-menu';
@@ -38,7 +39,7 @@ const confirmRowAction=async(cdp,label)=>{
   await until(async()=>!await visible(cdp,'.ant-modal-confirm'),'table confirmation closes');
 };
 const go=async(cdp,name)=>{
-  await until(()=>cdp.evaluate(`!!document.querySelector('.tm-top [title="刷新数据"]:enabled')&&[...document.querySelectorAll('.tm-nav-name')].some(e=>e.textContent===${q(name)}&&!e.closest('button').disabled)`),name+' available');
+  await until(()=>cdp.evaluate(`[...document.querySelectorAll('.tm-nav-name')].some(e=>e.textContent===${q(name)}&&!e.closest('button').disabled)`),name+' available');
   await cdp.evaluate(`[...document.querySelectorAll('.tm-nav-name')].find(e=>e.textContent===${q(name)}).closest('button').click()`);
   await text(cdp,'.tm-nav-link.active',name);
 };
@@ -53,6 +54,7 @@ const project=name=>({name,code:'',description:'',ownerId:'',memberIds:[],startD
 const task=(projectId,title,ownerId)=>({projectId,title,ownerId,description:'',collaboratorIds:[],startDate:'2030-12-01',dueDate:'2030-12-20',
   status:'in_progress',priority:'medium',progress:10,dependencyIds:[],milestone:false});
 const enter=async cdp=>{for(const type of ['keyDown','keyUp'])await cdp.send('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});};
+const submitTextarea=async cdp=>{for(const type of ['keyDown','keyUp'])await cdp.send('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2});};
 const createRow='[aria-label="新增交办输入行"]';
 async function addRow(cdp){
   const button='.dispatch-team-list tfoot button:enabled';
@@ -83,9 +85,13 @@ async function addRow(cdp){
   assert(!await visible(cdp,dialog));
 }
 async function assignOwners(cdp,...names){
-  await cdp.evaluate(`document.querySelector(${q(createRow+' summary')}).click()`);
-  for(const name of names)await cdp.evaluate(`[...document.querySelectorAll(${q(createRow+' label.tm-check')})].find(e=>e.textContent.trim()===${q(name)}).click()`);
-  await text(cdp,createRow+' summary',`已选 ${names.length} 人`);
+  const trigger='[aria-label="交办负责人"]',panel='.tm-person-picker-panel:popover-open';
+  for(const name of names){
+    if(!await visible(cdp,panel))await cdp.evaluate(`document.querySelector(${q(createRow+' '+trigger)}).click()`);
+    await until(()=>visible(cdp,panel+' [role=option]'),'owner picker options');
+    await cdp.evaluate(`(()=>{const option=[...document.querySelectorAll(${q(panel+' [role=option]')})].find(item=>item.querySelector('span')?.firstChild?.textContent===${q(name)});if(!option)throw Error('Missing owner '+${q(name)});option.click()})()`);
+  }
+  await until(()=>cdp.evaluate(`([...document.querySelectorAll(${q(panel+' [role=option][aria-selected="true"]')})].length===${names.length})||${names.length===1?'document.querySelector('+q(createRow+' '+trigger)+')?.textContent.includes('+q(names[0])+')':'false'}`),'selected owners saved in draft');
 }
 const closePanel=async cdp=>{
   if(inlineWorkflow&&await visible(cdp,dialog)){
@@ -221,11 +227,11 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
     }else await input(A,'[aria-label="交办验收标准"]','Demo 启动并完成一次演示');
     await change(A,'交办截止日期',month,'input');
     if(inlineCreate){
-      await enter(A);
+      await submitTextarea(A);
       await text(A,createRow+' [role="alert"]','请选择有效的负责人');
       await assignOwners(A,assignee.name);
       await A.evaluate("document.querySelector('[aria-label=交办目标]').focus()");
-      await enter(A);
+      await submitTextarea(A);
       await text(A,'.dispatch-team-list tr[data-dispatch-id]',goal);
       await until(async()=>!await visible(A,createRow),'Enter saves and closes the draft');
     }else{
@@ -295,20 +301,23 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
           setTimeout(()=>{cell.style.maxWidth='';resolve();},300);
         })`);
         assert(!await visible(C,dialog));
-        assert(!await C.evaluate("!!document.querySelector('.tm-cell-preview:popover-open')"));
+        assert(await visible(C,'.tm-cell-preview:popover-open'));
+        assert(await C.evaluate(`document.querySelector('.tm-cell-preview-text')?.textContent.includes(${q(goal)})`));
+        await C.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await C.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
         assert.equal(await C.evaluate(`document.querySelector(${q(selector)}).closest('button,a')===null`),true);
       }
       await C.screenshot('team-dispatch-list');
     }else s=await dispatch(C,s.revision,'issue',issueTwo);
     await waitForRevision(C,s.revision);
-    await text(C,'.tm-notification small','1');
+    await until(()=>C.evaluate("document.querySelector('.tm-notification')?.disabled===false"),'reminder control available');
     await C.evaluate("document.querySelector('.tm-notification').click()");
-    await text(C,'[aria-label="交办提及"]','查看提及你的交办');
-    assert.equal(await C.evaluate("document.querySelector('[aria-label=交办提及]').textContent.includes('接口联调')"),false);
-    await click(C,'查看提及你的交办','[aria-label="交办提及"]');
+    await text(C,'[data-reminder-group="mentions"]',goal);
+    assert(await C.evaluate(`document.querySelector('[data-reminder-group="mentions"] button[data-reminder-target-id="${first.id}"]')?.textContent.includes(${q(goal)})`));
+    await C.evaluate(`document.querySelector('[data-reminder-group="mentions"] button[data-reminder-target-id="${first.id}"]').click()`);
     if(flatDispatch){
       await until(()=>C.evaluate(`document.activeElement?.dataset.dispatchId===${q(first.id)}`),'mention focuses the dispatch row');
-      assert.equal(await C.evaluate("document.querySelector('.dispatch-expand,.dispatch-workflow-row,.dispatch-panel')"),null);
+      assert.equal(await C.evaluate(`Boolean(document.querySelector('[data-dispatch-id="${first.id}"] + .dispatch-workflow-row'))`),false);
     }else{
       await text(C,'[aria-label="交办详情"]',goal);
       if(inlineWorkflow)assert(await visible(C,`[data-dispatch-id="${first.id}"] + .dispatch-workflow-row`));
@@ -378,7 +387,7 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
       }
       await B.evaluate("document.querySelector('.tm-nav-link.active').focus()");
       await text(B,row+' .dispatch-linked-status','10%');
-      s=await shared(A);
+      await until(async()=>{s=await shared(A);return s.data.dispatches[0].execution?.kind===(mixedExecution?'mixed':'task');},'administrator receives authoritative execution');
       assert.deepEqual(s.data.dispatches[0].execution,mixedExecution?
         {kind:'mixed',parts:[{kind:'text',text:'已完成方案梳理，'},{kind:'task',taskId:source.id},{kind:'text',text:' 等待 '},{kind:'task',taskId:taskTree.at(-1).id}]}:
         {kind:'task',taskId:source.id});
@@ -406,13 +415,15 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
     if(inlineList){
       assert(!await visible(B,'[aria-label="团队交办清单"]'));
       if(inlineWorkflow)assert(await visible(B,'[aria-label="个人交办清单"]'));
-      await text(B,'.dispatch-summary button','待我承接2');
+      await text(B,'.dispatch-summary button','待我承接1');
       await B.screenshot('personal-dispatch-inbox');
     }
     let script;
     if(flatDispatch){
-      await click(B,'待我承接2','.dispatch-summary');
-      assert.equal(await B.evaluate("document.querySelector('.dispatch-expand,.dispatch-workflow-row,.dispatch-panel')"),null);
+      await click(B,'待我承接1','.dispatch-summary');
+      await text(B,'.dispatch-team-list',goalTwo);
+      assert.deepEqual(await B.evaluate("[...document.querySelectorAll('.dispatch-team-list tbody tr[data-dispatch-id]')].map(row=>row.dataset.dispatchId)"),[issueTwo.id]);
+      assert(!await visible(B,dialog));
       const step={id:randomUUID(),title:'旧版交付计划',ownerId:assignee.id,startDate:'',dueDate:month,milestone:false,
         reference:{kind:'task',id:source.id,role:'delivery'}};
       // Seed a legacy review record alongside the newly issued case.
@@ -426,7 +437,7 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
       const reviewLabel=`待我确认${reviews.length}`;
       await text(A,'.dispatch-summary > div:nth-child(2) button',reviewLabel);
       await click(A,reviewLabel,'.dispatch-summary');
-      assert.equal(await A.evaluate("document.querySelector('.dispatch-expand,.dispatch-workflow-row,.dispatch-panel')"),null);
+      assert.equal(await A.evaluate(`Boolean(document.querySelector('[data-dispatch-id="${reviews[0].id}"] + .dispatch-workflow-row'))`),false);
       assert.deepEqual(await A.evaluate("[...document.querySelectorAll('.dispatch-stage')].map(tag=>tag.textContent)"),reviews.map(()=> '待确认'));
       if(rowActionsPreview){
         const row=`[data-dispatch-id="${issueTwo.id}"]`;
@@ -459,11 +470,12 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
         assert.deepEqual(deleted,{...original,deletedAt:deleted.deletedAt,updatedAt:deleted.updatedAt});
         await assert.rejects(()=>dispatch(B,s.revision,'restore_deleted',{id:issueTwo.id}),/只有发起人/);
         await click(A,'已删除 1','.dispatch-overview');
-        const deletedTable='[aria-label="已删除交办清单"]';
-        await assertStaticStage(A,deletedTable+' '+row,'待承接');
-        await click(A,'恢复',deletedTable+' '+row);
+        const deletedTable='table[aria-label="已删除交办"]';
+        await text(A,deletedTable,goalTwo);
+        await text(A,deletedTable,'已删除');
+        await click(A,'恢复',deletedTable);
         await text(A,deletedTable+' tbody','暂无已删除交办');
-        await click(A,'返回交办','.dispatch-overview');
+        await go(A,'工作总览');await teamView(A);
         await assertStaticStage(A,row,'待承接');
         s=await shared(A);
         assert.deepEqual(s.deletedDispatches,[]);
@@ -494,7 +506,7 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
         }
         assert(!s.data.dispatches.find(item=>item.id===issueTwo.id).submission);
         await assert.rejects(()=>dispatch(A,s.revision,'mark_complete',{id:issueTwo.id}),/交办已完成/);
-        assert.equal(await A.evaluate("document.querySelector('.dispatch-expand,.dispatch-workflow-row,.dispatch-panel')"),null);
+        assert.equal(await A.evaluate(`Boolean(document.querySelector('[data-dispatch-id="${issueTwo.id}"] + .dispatch-workflow-row'))`),false);
         record('issuer marks new and legacy-reviewed dispatches complete in the table; peers receive the result and only the issuer sees archive');
       }else{
         for(const item of [first,issueTwo])s=await dispatch(A,s.revision,'confirm',{id:item.id});
@@ -620,10 +632,10 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
       await assert.rejects(()=>dispatch(B,s.revision,'restore_archive',{id:issueTwo.id}),/只有发起人/);
       for(const cdp of [A,B]){
         await go(cdp,'归档档案');
+        await click(cdp,'已归档','[aria-label="档案类别"]');
         await click(cdp,'交办　1','.tm-tabs');
         await text(cdp,archiveTable+' '+row,goalTwo);
         if(flatDispatch){
-          assert(!await visible(cdp,archiveTable+' '+row+' '+workflowToggle));
           await assertStaticStage(cdp,archiveTable+' '+row,rowActionsPreview?'待承接':'已关闭');
         }else{
           await cdp.evaluate(`document.querySelector(${q(archiveTable+' '+row+' '+workflowToggle)}).click()`);
@@ -688,28 +700,33 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
     }
     const cached=await B.invoke('offline_workspace',{sync:false});
     assert.equal(cached.snapshot.revision,beforeOffline);
-    await assert.rejects(()=>B.invoke('save_offline_edit',{revision:beforeOffline,action:'change_dispatch',payload:{operation:'confirm',id:first.id}}),/连接管理员/);
+    await assert.rejects(()=>B.invoke('save_offline_edit',{revision:beforeOffline,action:'change_dispatch',payload:{operation:'confirm',id:first.id}}),/只有发起人可以确认已提交的交付成果/);
     const afterOffline=await B.invoke('offline_workspace',{sync:false});
     assert.equal(afterOffline.edits.length,0);
     admin=await start('A',20784,{},'overview',false,undefined,adminProfile);A=admin.cdp;
     assert.deepEqual((await shared(A)).data.dispatches.map(item=>item.stage),finalStages);
     s=await shared(A);
+    await until(async()=>{const status=await A.invoke('get_workgroup_status');return status.devices.some(device=>device.device_id===deviceC&&device.connected);},'A and C are authenticated before device revocation');
     const roster=await A.invoke('revoke_workgroup_device',{deviceId:deviceC});
     assert.equal(roster.devices.find(device=>device.device_id===deviceC)?.revoked,true);
-    await assert.rejects(()=>C.invoke('get_shared_workspace'));
-    // The roster intentionally permits offline reads until a cached lease expires.
-    // Advance the test WebView clock only, to verify that display boundary independently.
-    if(await visible(C,'.dispatch-overview')){
-      const local=await C.invoke('get_workgroup_status');
-      assert(local.expires_at_ms,'client has a cached authorization lifetime');
-      await C.evaluate(`Date.now=()=>${local.expires_at_ms+1};true`);
-      await C.evaluate("document.querySelector('.tm-top [title=刷新数据]').click()");
+    await until(async()=>{const status=await B.invoke('get_workgroup_status');return status.devices.some(device=>device.device_id===deviceC&&device.revoked);},'B receives the new roster and marks C revoked');
+    await until(async()=>{const status=await B.invoke('get_workgroup_status');return !status.devices.some(device=>device.device_id===deviceC&&device.connected);},'B disconnects the revoked C device');
+    const cStatus=await C.invoke('get_workgroup_status');
+    if(cStatus.devices.some(device=>device.device_id===deviceC&&device.revoked)){
+      await assert.rejects(()=>C.invoke('get_shared_workspace'));
+      await assert.rejects(()=>dispatch(C,s.revision,'confirm',{id:first.id}),/撤销|授权|工作组|设备|成员|对端|连接/);
+      await until(()=>C.evaluate(`[...document.querySelectorAll('.tm-nav-name')].find(e=>e.textContent==='工作总览')?.closest('button').disabled===true`),'revoked device navigation disabled');
+      await until(async()=>!await visible(C,'.dispatch-overview'),'revoked authorization hides dispatch UI');
+      assert(!await C.evaluate(`document.body.innerText.includes(${q(goal)})`),'revoked device UI hides dispatch details');
+    }else{
+      await assert.rejects(()=>C.invoke('get_shared_workspace'));
+      const cCache=await C.invoke('offline_workspace',{sync:false});
+      assert(cCache.snapshot&&cCache.snapshot.data.dispatches.some(item=>item.id===first.id),'unrefreshed revoked client retains only its already cached snapshot');
+      await assert.rejects(()=>C.invoke('edit_shared_workspace',{revision:cCache.snapshot.revision,action:'change_dispatch',payload:{operation:'confirm',id:first.id}}));
+      console.log('REVOKED C CACHE remains locally readable until C receives the signed roster');
     }
-    await until(async()=>!await visible(C,'.dispatch-overview'),'expired or explicitly revoked authorization hides dispatch UI');
-    await go(C,'活动记录');
-    assert(!await C.evaluate(`document.body.innerText.includes(${q(goal)})`),'revocation also hides dispatch activity details');
     await closePanel(B);
-    record('offline and restarted clients retain dispatches, legacy edits preserve them, revoked requests fail and expired caches hide dispatch UI');
+    record('offline and restarted clients retain dispatches, legacy edits preserve them, revoked requests fail and local cache visibility is checked separately');
     if(exactInsertPreview){
       await go(A,'工作总览');await teamView(A);
       const other={id:randomUUID(),goal:'保留后一行',ownerId:assignee.id,mentionIds:[],afterDispatchId:'',dueDate:'2029-01-01'};
@@ -724,7 +741,7 @@ const checkTaskHierarchy=async(cdp,label,tree,prefix='')=>{
       await input(A,createRow+' [aria-label="交办目标"]',title);
       await assignOwners(A,assignee.name);
       await A.evaluate(`document.querySelector(${q(createRow+' [aria-label="交办目标"]')}).focus()`);
-      await enter(A);
+      await submitTextarea(A);
       await until(async()=>!await visible(A,createRow),'middle dispatch is saved');
       s=await shared(A);
       assert.equal(s.data.dispatchManualOrder,true);

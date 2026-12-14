@@ -3,7 +3,8 @@ const {fs,path,assert,root,runDir,binarySha256,children,clients,results,record,d
 const {createHash,createPrivateKey,sign}=require('node:crypto');
 
 const {version}=JSON.parse(fs.readFileSync(path.join(root,'apps/desktop/src-tauri/tauri.conf.json'),'utf8'));
-const [major,minor,patch]=version.split('.').map(Number);
+const [major,minor,patch]=version.split('-')[0].split('.').map(Number);
+const older=`${major}.${minor}.${patch-1}`;
 const newer=`${major}.${minor}.${patch+1}`;
 const status=cdp=>cdp.invoke('get_workgroup_status');
 const connected=async cdp=>(await status(cdp)).devices.some(device=>device.role==='admin'&&device.connected&&!device.revoked);
@@ -30,13 +31,13 @@ function publishFixture(directory,updateVersion) {
 (async()=>{
   let admin,member;
   try {
-    admin=await start('A',20375);
-    member=await start('B',20376);
+    admin=await start('A',22990);
+    member=await start('B',22991);
     const A=admin.cdp;
     let B=member.cdp;
-    await A.invoke('create_workgroup',{name:'启动更新验收组',port:48375});
+    await A.invoke('create_workgroup',{name:'启动更新验收组',port:50990});
     const invitation=await A.invoke('get_workgroup_invitation');
-    await assert.rejects(()=>B.invoke('join_workgroup',{key:'invalid-invitation',port:48376}));
+    await assert.rejects(()=>B.invoke('join_workgroup',{key:'invalid-invitation',port:50991}));
     const firstError=(await status(B)).last_error;
     assert(firstError);
     await until(()=>shows(B,'.workgroup-page .ant-alert-warning','最近一次连接错误'),'first connection error');
@@ -47,21 +48,21 @@ function publishFixture(directory,updateVersion) {
     await delay(3300);
     assert.equal((await status(B)).last_error,firstError,'close keeps the diagnostic data');
     assert.equal(await visible(B,errorAlert),false,'the same error stays hidden after manual and automatic refreshes');
-    await assert.rejects(()=>B.invoke('join_workgroup',{name:'不同的组名',key:invitation.key,port:48376}));
+    await assert.rejects(()=>B.invoke('join_workgroup',{name:'不同的组名',key:invitation.key,port:50991}));
     assert.notEqual((await status(B)).last_error,firstError);
     await until(()=>visible(B,errorAlert),'a different error remains visible');
     record('workgroup errors can be dismissed, unchanged polling does not reopen them, and a different error is shown');
 
-    publishFixture(admin.dir,version);
-    await B.invoke('join_workgroup',{key:invitation.key,port:48376});
-    await until(()=>connected(B),'member connects with same-version package');
+    publishFixture(admin.dir,older);
+    await B.invoke('join_workgroup',{key:invitation.key,port:50991});
+    await until(()=>connected(B),'member connects while an older signed package is published');
     assert.equal(await B.invoke('check_group_update'),null);
     await until(()=>visible(B,'header [aria-label="软件更新"]'),'member toolbar active');
     assert.equal(await visible(B,updateAlert),false);
     await close(member);
     await A.invoke('stop_workgroup');
     const digest=publishFixture(admin.dir,newer);
-    member=await start('B',20377,{},'workgroup',false,undefined,member.dir);
+    member=await start('B',22992,{},'workgroup',false,undefined,member.dir);
     B=member.cdp;
     assert.equal(await connected(B),false);
     assert.equal(await visible(B,updateAlert),false);

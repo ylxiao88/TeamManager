@@ -14,8 +14,15 @@ async function navigate(cdp,label){
 const dimensions=(cdp,selector)=>cdp.evaluate(`(()=>{
   const slider=document.querySelector(${JSON.stringify(selector)}),pane=slider.closest('.tt-tablewrap');
   const sliderRect=slider.getBoundingClientRect(),row=slider.closest('tr').getBoundingClientRect();
+  const cell=slider.closest('td'),styleMetrics=node=>{
+    if(!node)return null;
+    const style=getComputedStyle(node);
+    return {display:style.display,lineHeight:style.lineHeight,height:node.getBoundingClientRect().height,
+      marginTop:style.marginTop,marginBottom:style.marginBottom,paddingTop:style.paddingTop,paddingBottom:style.paddingBottom};
+  };
   return {x:sliderRect.left,y:sliderRect.top,width:sliderRect.width,height:sliderRect.height,rowTop:row.top,
     scrollTop:pane.scrollTop,scrollHeight:pane.scrollHeight,windowTop:window.scrollY,
+    cell:styleMetrics(cell),label:styleMetrics(cell.querySelector('.tm-secondary')),reset:styleMetrics(cell.querySelector('.tm-reset-progress')),
     gaps:pane.querySelectorAll('.tt-insert-row').length,value:Number(slider.querySelector('[role=slider]').getAttribute('aria-valuenow'))};
 })()`);
 
@@ -47,9 +54,9 @@ async function verifySlider(cdp,selector,readSaved,label){
   await mouse(cdp,'mouseReleased',clickX,y,0);
   const clicked=await until(async()=>{const value=await shared(cdp);return readSaved(value)===pressed.value&&value;},label+' click saved');
   assert.equal(clicked.revision,original.revision+1);
-  await until(()=>cdp.evaluate(`!!document.querySelector('.tm-top [title="刷新数据"]:enabled')`),'save settled');
   await frame(cdp);
-  stable(before,await dimensions(cdp,selector),label+' after click');
+  const afterSave=await dimensions(cdp,selector);
+  stable(before,afterSave,label+' after click');
 
   const handle=await cdp.evaluate(`(()=>{
     const rect=document.querySelector(${JSON.stringify(selector+' [role=slider]')}).getBoundingClientRect();
@@ -68,7 +75,6 @@ async function verifySlider(cdp,selector,readSaved,label){
   await mouse(cdp,'mouseReleased',before.x+before.width*.04,handle.y,0);
   const saved=await until(async()=>{const value=await shared(cdp);return readSaved(value)===preview.value&&value;},label+' drag saved');
   assert.equal(saved.revision,clicked.revision+1);
-  await until(()=>cdp.evaluate(`!!document.querySelector('.tm-top [title="刷新数据"]:enabled')`),'drag save settled');
   await frame(cdp);
   stable(before,await dimensions(cdp,selector),label+' after drag');
   assert(await cdp.evaluate(`[...document.querySelectorAll('.tt-insert-button')].some(button=>!button.disabled)`));
@@ -78,14 +84,14 @@ async function verifySlider(cdp,selector,readSaved,label){
 (async()=>{
   let app,cdp;
   try{
-    app=await start('A',20696);cdp=app.cdp;
+    app=await start('A',22993);cdp=app.cdp;
     let local=await cdp.invoke('get_workspace');
     const seed=async(action,payload)=>{local=await cdp.invoke('mutate_workspace',{revision:local.revision,action,payload});};
     for(let i=0;i<18;i++)await seed('save_project',project('项目 '+(i+1),'STABLE-'+(i+1)));
     const projectId=local.data.projects[12].id;
     for(let i=0;i<24;i++)await seed('save_task',task(projectId,'任务 '+(i+1)));
     const taskId=local.data.tasks[16].id;
-    await cdp.invoke('create_workgroup',{name:'滚动定位验收组',port:48496});
+    await cdp.invoke('create_workgroup',{name:'滚动定位验收组',port:50993});
     await cdp.invoke('initialize_shared_workspace',{copyLocalProjects:true});
     for(const width of [1180,880]){
       await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:780,deviceScaleFactor:1,mobile:false});

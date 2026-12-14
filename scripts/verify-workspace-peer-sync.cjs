@@ -15,12 +15,12 @@ const visit=(client,label)=>client.evaluate(`[...document.querySelectorAll('.tm-
 (async()=>{
   let admin,first,second;
   try{
-    admin=await start('A',20871);first=await start('B',20872);second=await start('C',20873);
+    admin=await start('A',22981);first=await start('B',22982);second=await start('C',22983);
     let A=admin.cdp,B=first.cdp,C=second.cdp;
     const [aid,bid,cid]=await Promise.all([A,B,C].map(client=>client.invoke('get_local_device').then(info=>info.device_id)));
-    await A.invoke('create_workgroup',{name:'成员业务互传验收',port:48471});
+    await A.invoke('create_workgroup',{name:'成员业务互传验收',port:50981});
     const {key}=await A.invoke('get_workgroup_invitation');
-    await B.invoke('join_workgroup',{key,port:48472});await C.invoke('join_workgroup',{key,port:48473});
+    await B.invoke('join_workgroup',{key,port:50982});await C.invoke('join_workgroup',{key,port:50983});
     await until(async()=>connected(await status(B),cid),'成员直连');
     assert((await Promise.all([A,B,C].map(status))).every(roster=>roster.authorization_does_not_expire));
     await click(A, '刷新状态', '.workgroup-page .page-heading');
@@ -89,7 +89,7 @@ const visit=(client,label)=>client.evaluate(`[...document.querySelectorAll('.tm-
     assert(q.snapshot.data.tasks.findIndex(item=>item.id===parent.id)<q.snapshot.data.tasks.findIndex(item=>item.id===baseline.id));
     assert.equal(q.snapshot.data.tasks.find(item=>item.id===certifiedTask.id).executionNote,'基于已确认但成员丙尚未收到的任务');
     await visit(C,'任务跟踪');
-    await until(()=>C.evaluate(`document.body.innerText.includes('离线新建子项')&&/待补传|已保存至 NAS|等待管理员确认|同步异常/.test(document.querySelector('[aria-label="数据同步"]')?.textContent||'')`),'真实任务表显示待同步子任务');
+    await until(()=>C.evaluate(`document.body.innerText.includes('离线新建子项')&&document.querySelector('[aria-label="数据同步"]')?.dataset.syncTone==='pending'`),'真实任务表显示待同步子任务');
     await C.evaluate('window.authorizationTestNow=Date.now;Date.now=()=>window.authorizationTestNow()+8*86400000;true');
     await visit(C,'工作总览');
     await until(()=>C.evaluate("document.body.innerText.includes('离线交办验收')"),'旧有效期过后仍可查看离线同步的交办');
@@ -99,7 +99,7 @@ const visit=(client,label)=>client.evaluate(`[...document.querySelectorAll('.tm-
     record('管理员离线时，成员互传任务、父子层级、独立字段、市场和采购，保留正式数据版本');
 
     await close(first);first=null;
-    second=await (async()=>{await close(second);return start('C',20873,{},'overview');})();C=second.cdp;
+    second=await (async()=>{await close(second);return start('C',22983,{},'overview');})();C=second.cdp;
     q=await pending(C);
     assert.equal(q.snapshot.data.tasks.find(item=>item.id===child.id).parentTaskId,parent.id);
     assert(q.snapshot.data.dispatches.some(item=>item.id===dispatchId));
@@ -116,7 +116,7 @@ const visit=(client,label)=>client.evaluate(`[...document.querySelectorAll('.tm-
     await assert.rejects(()=>stage(C,'change_dispatch',{operation:'delete',id:dispatchId}),/发起人/);
     record('中转成员重启后保留记录，归档保留层级，删除和恢复继续执行已有权限规则');
 
-    admin=await start('A',20871,{},'overview');A=admin.cdp;
+    admin=await start('A',22981,{},'overview');A=admin.cdp;
     // The relay drains multiple signed batches. Keep the original 75s no-progress limit.
     let lastRevision=-1,advancedAt=Date.now();
     const final=await until(async()=>{
@@ -128,7 +128,7 @@ const visit=(client,label)=>client.evaluate(`[...document.querySelectorAll('.tm-
     },'原发起端离线时管理员经中转成员确认各类操作',180000);
     assert(!final.stalled,'中转提交连续75秒未推进');
     await until(async()=>!(await pending(C)).edits.length,'中转队列收齐回执',75000);
-    first=await start('B',20872,{},'overview');B=first.cdp;
+    first=await start('B',22982,{},'overview');B=first.cdp;
     await until(async()=>!(await pending(B)).edits.length,'发起端去重并收齐回执',45000);
     const settled=await shared(A);
     assert.equal(settled.data.tasks.filter(item=>item.id===child.id).length,1);
@@ -148,8 +148,12 @@ const visit=(client,label)=>client.evaluate(`[...document.querySelectorAll('.tm-
     await stage(B,'save_task',{...latestTask,progress:70});
     await stage(C,'save_task',{...latestTask,progress:85});
     await B.invoke('start_workgroup');
-    await until(async()=>[await pending(B),await pending(C)].every(outbox=>outbox.edits.length===2&&outbox.conflict),'冲突双方均保留两笔操作',45000);
-    admin=await start('A',20871,{},'overview');A=admin.cdp;
+    // Each author retains its own signed edit. A peer may omit a redundant relay copy.
+    await until(async()=>{
+      const views=await Promise.all([pending(B),pending(C)]);
+      return views.every(outbox=>outbox.edits.some(edit=>edit.own&&edit.action==='save_task'))&&views.some(outbox=>outbox.conflict);
+    },'两位作者保留各自修改并发现同字段冲突',45000);
+    admin=await start('A',22981,{},'overview');A=admin.cdp;
     const resolvedBase=await until(async()=>{
       const snapshot=await shared(A);
       return snapshot.revision===settled.revision+1&&snapshot;
@@ -171,7 +175,7 @@ const visit=(client,label)=>client.evaluate(`[...document.querySelectorAll('.tm-
     await until(()=>conflictUI.evaluate("Boolean(document.querySelector('.tm-sync-button:not(:disabled)'))"),'sync button ready');
     await conflictUI.evaluate("document.querySelector('.tm-sync-button').click()");
     await until(()=>conflictUI.evaluate(`[...document.querySelectorAll('[data-sync-conflict] .tm-sync-comparison tr')].some(row=>
-      JSON.stringify([...row.children].map(cell=>cell.textContent))===JSON.stringify(['进度','${originalProgress}%','${confirmedProgress}%']))`),'readable conflict comparison');
+      JSON.stringify([...row.children].map(cell=>cell.textContent))===JSON.stringify(['进度','${latestTask.progress}%','${originalProgress}%','${confirmedProgress}%']))`),'readable conflict comparison');
     assert(await conflictUI.evaluate("Boolean(document.querySelector('.tm-sync-raw:not([open])'))"));
     await conflictUI.evaluate("document.querySelector('.tm-sync-raw summary').click()");
     const safe=await conflictUI.evaluate("JSON.parse(document.querySelector('[aria-label=\"脱敏同步诊断\"]').value)");
@@ -181,7 +185,7 @@ const visit=(client,label)=>client.evaluate(`[...document.querySelectorAll('.tm-
     assert(await conflictUI.evaluate("!document.querySelector('[aria-label=\"我的修改原文\"]')"));
     await conflictUI.evaluate("[...document.querySelectorAll('[data-sync-conflict] button')].find(button=>button.textContent==='查看我的修改原文').click()");
     assert.equal((await conflictUI.evaluate("JSON.parse(document.querySelector('[aria-label=\"我的修改原文\"]').value)")).payload.progress,originalProgress);
-    const openLink="document.querySelector('[data-sync-conflict] button')?.click()";
+    const openLink="[...document.querySelectorAll('[data-sync-conflict] button')].find(button=>button.textContent==='前往重新编辑')?.click()";
     await conflictUI.evaluate(openLink);
     await until(()=>conflictUI.evaluate(`Boolean(document.querySelector('[data-sort-row="${baseline.id}"][data-reminder-target]'))`),'conflict opens exact task');
     record('冲突面板对照修改值，默认折叠并脱敏诊断，显式查看本人原文，定位原任务');
@@ -197,7 +201,7 @@ const visit=(client,label)=>client.evaluate(`[...document.querySelectorAll('.tm-
     await until(async()=>[await pending(B),await pending(C)].every(outbox=>!outbox.edits.length),'管理员离线时同一业务版本的撤回回执经成员传达',45000);
     record('同一字段冲突保留原修改，撤回结果在同一业务版本下经成员传达');
 
-    admin=await start('A',20871,{},'overview');A=admin.cdp;
+    admin=await start('A',22981,{},'overview');A=admin.cdp;
     await until(async()=>connected(await status(B),aid),'成员重新连接管理员');
     await A.invoke('revoke_workgroup_device',{deviceId:cid});
     await until(async()=>{

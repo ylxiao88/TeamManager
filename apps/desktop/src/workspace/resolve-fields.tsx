@@ -6,7 +6,8 @@ const show=(v:unknown)=>v==null||v===''?'（空）':typeof v==='string'?v:JSON.s
 export function resolveFields(changes:Difference[]){
   return new Promise<'latest'|'cancel'|Record<string,unknown>>(resolve=>{
     const merged:Record<string,unknown>={};
-    const finish=(result:'latest'|'cancel'|Record<string,unknown>)=>{dialog.destroy();resolve(result);};
+    let selection:'latest'|'cancel'|Record<string,unknown>='cancel';
+    const finish=(result:'latest'|Record<string,unknown>)=>{selection=result;dialog.destroy();};
     const dialog=Modal.confirm({
       title:'同一字段已被修改',width:620,centered:true,maskClosable:false,
       content:<div data-preserve-table-draft className="tm-edit-conflicts">
@@ -27,7 +28,8 @@ export function resolveFields(changes:Difference[]){
         <Button onClick={()=>finish('latest')}>采用团队值</Button>
         {Object.keys(merged).length>0&&<Button onClick={()=>finish(merged)}>提交合并结果</Button>}
       </div>,
-      okText:'保留我的',cancelText:'稍后处理',onOk:()=>resolve({}),onCancel:()=>resolve('cancel'),
+      okText:'保留我的',cancelText:'稍后处理',onOk:()=>{selection={};},
+      afterClose:()=>resolve(selection),
     });
   });
 }

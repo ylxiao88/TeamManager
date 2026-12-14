@@ -7,7 +7,7 @@ const project={name:'协作验收项目',code:'OFF-01',description:'',ownerId:''
 const person=name=>({name,role:'',department:'',email:'',active:true});
 const task=projectId=>({projectId,title:'工作台离线验收',description:'',ownerId:'',collaboratorIds:[],status:'in_progress',priority:'medium',startDate:'',dueDate:'',progress:25,dependencyIds:[],milestone:false});
 const id=cdp=>cdp.invoke('get_local_device').then(result=>result.device_id);
-const open=(cdp,label)=>cdp.evaluate(`document.querySelector('[title="${label}"]').click()`);
+const open=(cdp,label)=>cdp.evaluate(`(() => {const value=${JSON.stringify(label)};const button=[...document.querySelectorAll('button')].find(item=>item.title===value||item.getAttribute('aria-label')===value||item.getAttribute('aria-label')?.endsWith('，'+value)||item.getAttribute('aria-label')?.startsWith(value+'，'));if(!button)throw Error('Missing '+value);button.click()})()`);
 const edit=(cdp,revision,action,payload,requestId)=>cdp.invoke('edit_shared_workspace',{revision,action,payload,requestId});
 const outbox=cdp=>cdp.invoke('offline_workspace',{sync:false});
 async function point(cdp,selector,clickCount=1){
@@ -16,12 +16,12 @@ async function point(cdp,selector,clickCount=1){
 }
 
 (async()=>{let admin,b,c;try{
-  admin=await start('A',20771);b=await start('B',20772);c=await start('C',20773);
+  admin=await start('A',22984);b=await start('B',22985);c=await start('C',22986);
   let A=admin.cdp,B=b.cdp,C=c.cdp;
   const [aid,bid,cid]=await Promise.all([id(A),id(B),id(C)]);
-  await A.invoke('create_workgroup',{name:'离线协作验收',port:48371});
+  await A.invoke('create_workgroup',{name:'离线协作验收',port:50984});
   const {key}=await A.invoke('get_workgroup_invitation');
-  await B.invoke('join_workgroup',{key,port:48372});await C.invoke('join_workgroup',{key,port:48373});
+  await B.invoke('join_workgroup',{key,port:50985});await C.invoke('join_workgroup',{key,port:50986});
   await until(async()=>await online(B,cid)&&await online(C,bid),'members connected');
   let s=await A.invoke('initialize_shared_workspace',{copyLocalProjects:false});
   s=await edit(A,s.revision,'save_person',person('成员小乙'));s=await edit(A,s.revision,'save_person',person('成员小丙'));
@@ -108,7 +108,7 @@ async function point(cdp,selector,clickCount=1){
 
   await point(B,'.ant-modal-close');await until(()=>B.evaluate(`!document.querySelector('.ant-modal')?.getClientRects().length`),'message dialog closes');
   await B.evaluate(`[...document.querySelectorAll('.tm-nav-name')].find(e=>e.textContent==='任务跟踪').closest('button').click()`);
-  await text(B,'等待连接管理员');
+  await until(()=>B.evaluate(`document.querySelector('.tm-sync-button')?.dataset.syncTone==='pending'`),'administrator offline and local snapshot displayed');
   await point(B,'[aria-label="编辑执行情况：工作台离线验收"]',2);
   await input(B,'textarea[aria-label="执行情况"]','离线暂存执行进展 @小丙');
   await until(()=>B.evaluate(`document.querySelector('.tt-mention-suggestions [role="option"]')?.textContent.includes('成员小丙')`),'inline mention suggests recipient');
@@ -129,24 +129,30 @@ async function point(cdp,selector,clickCount=1){
   assert.deepEqual(q.edits[2].payload,{id:marketId,pinned:true});
   assert.equal(q.snapshot.data.marketOpportunities[0].pinned,true);
   assert.match(q.snapshot.dailyRevision.date,/^\d{8}$/);
-  if(q.snapshot.dailyRevision.date===s.dailyRevision.date)assert.equal(q.snapshot.dailyRevision.sequence,s.dailyRevision.sequence+3);
+  assert.deepEqual(q.snapshot.dailyRevision,s.dailyRevision,'offline overlay preserves the last confirmed data version');
   await until(()=>B.evaluate(`!!document.querySelector('.market-table [aria-label="已置顶"]')`),'offline pinned marker');
-  await close(b);b=await start('B',20772,{},'overview');B=b.cdp;
+  await close(b);b=await start('B',22985,{},'overview');B=b.cdp;
   assert.equal((await outbox(B)).snapshot.data.tasks[0].executionNote,'离线重启后保留');
   assert.equal((await outbox(B)).snapshot.data.marketOpportunities[0].pinned,true);
-  admin=await start('A',20771,{},'overview');A=admin.cdp;
+  admin=await start('A',22984,{},'overview');A=admin.cdp;
   await until(async()=>{const actual=await shared(A);return actual?.data.tasks[0].executionNote==='离线重启后保留';},'offline edits reconnect and flush',45000);
   await until(async()=>(await outbox(B)).edits.length===0,'offline queue empty');
   const committed=await shared(A);
   assert.match(committed.dailyRevision.date,/^\d{8}$/);
   if(committed.dailyRevision.date===s.dailyRevision.date)assert.equal(committed.dailyRevision.sequence,s.dailyRevision.sequence+3);
   assert.equal(committed.data.marketOpportunities[0].pinned,true);
-  const duplicate=await edit(B,s.revision,'save_task',q.edits[0].payload,q.edits[0].id);
-  assert.equal(duplicate.revision,committed.revision);
-  assert.equal(duplicate.data.tasks[0].executionNote,'离线重启后保留');
+  const finalNote=await outbox(B);
+  assert.equal(finalNote.snapshot.data.tasks[0].executionNote,'离线重启后保留');
+  assert.equal(finalNote.edits.length,0);
+  // The compatibility command cannot replay an already confirmed peer-journal
+  // operation as a new write at its stale base revision.
+  await assert.rejects(()=>edit(B,s.revision,'save_task',q.edits[0].payload,q.edits[0].id),/conflict|版本/);
+  assert.equal((await shared(A)).revision,committed.revision);
   await until(()=>C.evaluate(`document.querySelector('.tm-notification')?.ariaLabel.includes('1 条未读提及')`),'mention notification reaches recipient');
   await open(C,'提醒');await text(C,'工作台离线验收');
-  assert(await C.evaluate(`document.querySelector('.tm-notification')?.ariaLabel.includes('0 条未读提及')`));
+  assert(await C.evaluate(`document.querySelector('.tm-notification')?.ariaLabel.includes('1 条未读提及')`));
+  await click(C,'提及全部已读','.ant-modal');
+  await until(()=>C.evaluate(`document.querySelector('.tm-notification')?.ariaLabel.includes('0 条未读提及')`),'explicit action clears the unread mention');
   record('durable offline edits replay once after restart and notify the mentioned bound person');
   record('an offline market pin is queued from the row menu, survives restart and reaches the shared workspace');
 
@@ -154,11 +160,11 @@ async function point(cdp,selector,clickCount=1){
   await close(admin);admin=null;
   q=await B.invoke('save_offline_edit',{revision:committed.revision,action:'save_task',payload:{...committed.data.tasks[0],executionNote:'待解决的离线提交'}});
   await close(b);b=null;
-  admin=await start('A',20771,{},'overview');A=admin.cdp;
+  admin=await start('A',22984,{},'overview');A=admin.cdp;
   await edit(A,committed.revision,'save_task',{...committed.data.tasks[0],executionNote:'服务端的并发修改'});
-  b=await start('B',20772,{},'overview');B=b.cdp;
+  b=await start('B',22985,{},'overview');B=b.cdp;
   await until(async()=>(await outbox(B)).conflict,'conflict preserved',45000);
-  assert.equal((await outbox(B)).edits[0].payload.executionNote,'待解决的离线提交');
+  assert((await outbox(B)).edits.some(edit=>edit.payload.executionNote==='待解决的离线提交'&&edit.issue));
   assert.equal((await shared(A)).data.tasks[0].executionNote,'服务端的并发修改');
   record('offline version conflicts preserve local work and leave the authoritative row intact');
   await close(b);b=null;await close(c);c=null;await close(admin);admin=null;

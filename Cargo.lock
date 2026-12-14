@@ -6017,7 +6017,7 @@ dependencies = [
 
 [[package]]
 name = "tm-desktop"
-version = "0.2.48"
+version = "0.2.49-beta.4"
 dependencies = [
  "boa_engine",
  "dirs 6.0.0",

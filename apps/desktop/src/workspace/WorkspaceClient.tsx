@@ -334,7 +334,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     const next=await getWorkspace();
     setSavedLocal(current=>next.revision>=current.revision?next:current);
   },[]);
-  const refreshShared=useCallback(async(quiet=true,onLoaded?:()=>void)=>{
+  const refreshShared=useCallback(async(quiet=true,onLoaded?:(revision:number)=>void)=>{
     const publish=(value:SharedData,reconcile:boolean,cached=false)=>{
       // A disconnected member can receive the exact stale view again. A
       // local cache hit alone must never authorize clearing an editor.
@@ -342,7 +342,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
         (value.revision===revisionRef.current||value.revision===rejectedRevision.current))return;
       if(!receiveShared(value,reconcile))return;
       if(!quiet){rejectedRevision.current=null;setNeedsRefresh(false);}
-      onLoaded?.();
+      onLoaded?.(value.revision);
     };
     if((quiet&&refreshing.current!==null)||installingRef.current)return;
     const generation=responseOrder.beginRead();
@@ -997,7 +997,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
       });}}/>}
     {groupStatus?.configured&&<ClientUpdateDialog open={updateOpen} admin={isAdmin} nasUpdates={nasUpdates} online={updateSourceAvailable} installing={installing} systemAuthorization={appInfo.ota_requires_system_auth} offer={updateOffer} onCheck={checkClientUpdate} onClose={()=>setUpdateOpen(false)} onInstallingChange={setInstalling}/>}
     {modal?.kind==="archive_view"&&<ArchiveViewModal act={act} busy={busy} kind={modal.targetKind!} id={modal.targetId!} snapshot={snapshot} close={()=>setModal(null)} onView={(kind,id)=>setModal({kind:"archive_view",targetKind:kind,targetId:id})}/>}
-    {modal&&modal.kind!=="archive_view"&&<EditModal key={`${modal.kind}-${modal.id||"new"}-${modal.targetId||""}`} modal={modal as Exclude<Modal,null> & {kind:"person"|"project"|"task"|"procurement"|"update"}} snapshot={snapshot} busy={busy} act={act} error={updateError} close={()=>{setUpdateError("");setModal(null)}} refresh={()=>void refreshShared(false)} />}
+    {modal&&modal.kind!=="archive_view"&&<EditModal key={`${modal.kind}-${modal.id||"new"}-${modal.targetId||""}`} modal={modal as Exclude<Modal,null> & {kind:"person"|"project"|"task"|"procurement"|"update"}} snapshot={snapshot} busy={busy} act={act} error={updateError} close={()=>{setUpdateError("");setModal(null)}} refresh={loaded=>refreshShared(false,loaded)} />}
     {locatorOpen&&<WorkLocator items={locatorItems} editing={tableDraftActive||busy} onClose={closeLocator} onSelect={openResult}/>}
     <CellConflicts edits={offline?.edits} enabled={canOpenCollaboration} open={()=>setCollaborationPanel('offline')}/>
     <CellTimeline snapshot={snapshot} busy={busy||tableDraftActive} act={act}/>
@@ -1064,13 +1064,17 @@ export function ProjectDetail({project,taskTable,memberTable,purchaseTable,taskC
 }
 
 type AnyRecord = Record<string, any>;
-function EditModal({modal,snapshot,busy,act,close:dismiss,refresh,error}:{error:string;modal:Exclude<Modal,null> & {kind:"person"|"project"|"task"|"procurement"|"update"};snapshot:Snapshot;busy:boolean;act:(action:string,payload:Record<string,unknown>,expectedRevision?:number)=>Promise<boolean>;close:()=>void;refresh:()=>void}){
+function EditModal({modal,snapshot,busy,act,close:dismiss,refresh,error}:{error:string;modal:Exclude<Modal,null> & {kind:"person"|"project"|"task"|"procurement"|"update"};snapshot:Snapshot;busy:boolean;act:(action:string,payload:Record<string,unknown>,expectedRevision?:number)=>Promise<boolean>;close:()=>void;refresh:(loaded:(revision:number)=>void)=>Promise<void>}){
  const editRevision=useRef(snapshot.revision).current;
  const [reviewedRevision,setReviewedRevision]=useState(editRevision);
  const [refreshingDraft,setRefreshingDraft]=useState(false);
- useEffect(()=>{
-   if(refreshingDraft&&!busy){setReviewedRevision(snapshot.revision);setRefreshingDraft(false);}
- },[refreshingDraft,busy,snapshot.revision]);
+ const [refreshFailed,setRefreshFailed]=useState(false);
+ const reloadDraft=async()=>{
+   setRefreshingDraft(true);
+   let loaded=false;
+   try{await refresh(revision=>{loaded=true;setReviewedRevision(revision);});}
+   finally{setRefreshFailed(!loaded);setRefreshingDraft(false);}
+ };
  const {people,projects,tasks,procurements}=snapshot.data;const existing=modal.id?({person:people,project:projects,task:tasks,procurement:procurements} as Record<string,AnyRecord[]>)[modal.kind]?.find(x=>x.id===modal.id):undefined;
  const relatedProject=modal.kind==="task"||modal.kind==="procurement"?projects.find(p=>p.id===(existing?.projectId||"")):undefined;
  const [form,setForm]=useState<AnyRecord>(()=>existing?{...existing,memberIds:[...(existing.memberIds||[])],collaboratorIds:[...(existing.collaboratorIds||[])],dependencyIds:[...(existing.dependencyIds||[])],steps:(existing.steps||[]).map((x:ProcurementStep)=>({...x}))}:initialForm(modal.kind,modal.targetKind,modal.targetId));
@@ -1079,7 +1083,7 @@ function EditModal({modal,snapshot,busy,act,close:dismiss,refresh,error}:{error:
  const set=(k:string,v:any)=>setForm((f:AnyRecord)=>({...f,[k]:v}));
  const title=modal.kind==="update"?"添加动态":`${existing?"编辑":"新建"}${({person:"成员",project:"项目",task:"任务节点",procurement:"采购事项"} as Record<string,string>)[modal.kind]}`;
  const parentArchived=relatedProject?.archived;
- const save=async(e:React.FormEvent)=>{e.preventDefault();
+ const save=async(e:React.FormEvent)=>{e.preventDefault();if(refreshingDraft||refreshFailed||busy)return;
    if(modal.kind==="update"){if(!comment.trim())return;await act("add_update",{kind:modal.targetKind,id:modal.targetId,text:comment.trim()},reviewedRevision);return;}
    if(["project","task","procurement"].includes(modal.kind)&&!form.ownerId){showInfo("请选择负责人。");return;}
    if(modal.kind==="task"&&form.projectId){const deps=tasks.filter(t=>form.dependencyIds.includes(t.id));if(["in_progress","done"].includes(form.status)&&deps.some(t=>t.status!=="done")){showInfo("请先完成所有依赖任务，再启动或完成此节点。");return;}}
@@ -1094,11 +1098,11 @@ function EditModal({modal,snapshot,busy,act,close:dismiss,refresh,error}:{error:
    if(modal.kind==='update'&&comment.trim()&&!await confirmAction('新增动态尚未保存，确定放弃输入内容吗？'))return;
    dismiss();
  };
- const saveDisabled=busy||(modal.kind==='update'&&!comment.trim())||!!parentArchived||(!people.length&&["project","task","procurement"].includes(modal.kind));
+ const saveDisabled=busy||refreshingDraft||refreshFailed||(modal.kind==='update'&&!comment.trim())||!!parentArchived||(!people.length&&["project","task","procurement"].includes(modal.kind));
  return <div className="tm-modalback" onMouseDown={e=>{if(e.target===e.currentTarget)close();}}><form className="tm-modal" role="dialog" aria-label={title} onSubmit={save}><div className="tm-modalhead"><div><h2>{title}</h2><div className="tm-secondary">{modal.kind==="update"?"记录任务或采购的进展与讨论":parentArchived?"所属项目已归档，请先恢复项目":"信息将保存到团队工作区"}</div></div><button type="button" className="tm-iconbtn" onClick={close}><X size={16}/></button></div><div className="tm-modalbody">
  {needsNoData(people,projects,modal.kind)&&<div className="tm-warning">请先添加团队成员{["task","procurement"].includes(modal.kind)?"和项目":""}，再创建此记录。</div>}
  {modal.kind==="update"?<><section className="tm-card tm-section" style={{marginBottom:15}}><div className="tm-sectionhead"><h2>历史跟踪记录</h2><span>{targetUpdates.length} 条</span></div><HistoryList updates={targetUpdates}/></section><Field label="新增动态"><TaskTextArea autoFocus className="tm-textarea" required maxLength={2000} disabled={busy} value={comment} onValueChange={value=>setComment(value)} placeholder="记录进展、风险或需要协作的事项…"/> {comment&&!comment.trim()&&<span role="alert">请输入非空白内容</span>}
- {error&&<div className="tm-warning" role="alert">{error} <button className="tm-button" type="button" disabled={busy} onClick={()=>{setRefreshingDraft(true);refresh()}}>刷新记录并保留输入</button></div>}
+ {error&&<div className="tm-warning" role="alert">{refreshFailed?'未能读取新版本，输入已保留。':error} <button className="tm-button" type="button" disabled={busy||refreshingDraft} onClick={reloadDraft}>{refreshingDraft?'正在刷新…':'刷新记录并保留输入'}</button></div>}
  <span className="tm-secondary">动态将关联到对应的{modal.targetKind==="task"?"任务":"采购事项"}。</span></Field></>
  :modal.kind==="person"?<div className="tm-formgrid">{titleField("姓名","name")}{titleField("岗位 / 角色","role",{required:false})}{titleField("所属部门","department",{required:false})}{titleField("邮箱","email",{type:"email",required:false})}<Field label="成员状态"><select className="tm-select" value={form.active===false?"false":"true"} onChange={e=>set("active",e.target.value==="true")}><option value="true">在职</option><option value="false">已停用</option></select></Field></div>
  :modal.kind==="project"?<div className="tm-formgrid">{titleField("项目名称","name")}{titleField("项目编号","code",{required:false})}<Field label="项目负责人">{ownerField("项目负责人")}</Field><Field label="项目状态"><select className="tm-select" value={form.status} onChange={e=>set("status",e.target.value)}>{Object.entries(PROJECT_STATUS).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></Field><Field label="优先级"><select className="tm-select" value={form.priority} onChange={e=>set("priority",e.target.value)}>{Object.entries(PRIORITY).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></Field>{titleField("开始日期","startDate",{type:"date",required:false})}{titleField("计划完成日期","dueDate",{type:"date",required:false})}{titleField("项目预算（元）","budget",{type:"number",required:false})}<Field label="项目成员" full><PersonPicker label="项目成员" placeholder="选择项目成员" people={people} multiple disabled={busy} lockedPerson={{id:form.ownerId,reason:"项目负责人"}} value={form.memberIds||[]} onChange={ids=>set("memberIds",ids)}/></Field><Field label="项目说明" full><TaskTextArea className="tm-textarea" value={form.description||""} onValueChange={value=>set("description",value)} placeholder="项目目标、范围和交付说明"/></Field></div>

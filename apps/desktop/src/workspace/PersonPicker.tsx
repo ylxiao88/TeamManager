@@ -75,7 +75,9 @@ export default function PersonPicker(props:Props){
   return <div className="tm-person-picker" ref={root} onBlur={event=>{
     if(event.relatedTarget&&!event.currentTarget.contains(event.relatedTarget as Node))setOpen(false);
   }} onKeyDown={event=>{
-    if(event.key==='Escape'&&open){
+    if(event.key==='Escape'&&open&&!event.nativeEvent.isComposing){
+      // Let the enclosing table cancel its draft before a blur can commit it.
+      if(event.currentTarget.closest('.tt-cell-editor')&&!event.currentTarget.closest('.tt-draft-row'))return;
       event.preventDefault();
       event.stopPropagation();
       close();

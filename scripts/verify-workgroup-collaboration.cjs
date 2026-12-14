@@ -5,7 +5,7 @@ const {DatabaseSync}=require('node:sqlite');
 
 const nav=async(cdp,label)=>cdp.evaluate(`[...document.querySelectorAll('.tm-nav-name')].find(e=>e.textContent===${JSON.stringify(label)}).closest('button').click()`);
 const onPage=(cdp,label)=>until(()=>cdp.evaluate(`document.querySelector('.tm-nav-link.active .tm-nav-name')?.textContent===${JSON.stringify(label)}`),label);
-const ready=cdp=>until(()=>cdp.evaluate("Boolean(document.querySelector('[title=\"刷新数据\"]:enabled'))"),'workspace ready');
+const ready=cdp=>until(()=>cdp.evaluate("Boolean(document.querySelector('.tm-sync-button:enabled'))"),'workspace ready');
 const text=(cdp,s)=>until(()=>cdp.evaluate(`document.body.innerText.includes(${JSON.stringify(s)})`),s);
 const shared=(cdp)=>cdp.invoke('get_shared_workspace');
 const local=(cdp)=>cdp.invoke('get_workspace');
@@ -22,7 +22,7 @@ async function point(cdp,selector,double=false){
 
 function project(name,code){return {name,code,description:'',ownerId:'',memberIds:[],status:'active',priority:'medium',startDate:'',dueDate:'',budget:0};}
 const config=JSON.parse(fs.readFileSync(path.join(root,'apps/desktop/src-tauri/tauri.conf.json'),'utf8'));
-const [major,minor,patch]=config.version.split('.').map(Number);
+const [major,minor,patch]=config.version.split('-')[0].split('.').map(Number);
 const updateVersion=`${major}.${minor}.${patch+1}`;
 function putPackage(directory,{version=updateVersion,seed=81,changed=false,platform=`${process.platform==='win32'?'windows':process.platform}-${process.arch==='x64'?'x86_64':process.arch}`}={}){
   const installer=Buffer.alloc(2*1024*1024+123,0x41);
@@ -38,7 +38,7 @@ function putPackage(directory,{version=updateVersion,seed=81,changed=false,platf
 }
 
 (async()=>{let admin,member;try{
-  admin=await start('A',20241,{},'overview');member=await start('B',20242,{},'overview');
+  admin=await start('A',22987,{},'overview');member=await start('B',22988,{},'overview');
   let A=admin.cdp,B=member.cdp;
   await onPage(A,'工作组与网络');await onPage(B,'工作组与网络');
   for(const cdp of [A,B])assert(await cdp.evaluate(`document.title===${JSON.stringify(config.app.windows[0].title)}&&document.querySelector('.tm-brand-name').textContent==='TeamManager'`));
@@ -56,12 +56,12 @@ function putPackage(directory,{version=updateVersion,seed=81,changed=false,platf
   a=await A.invoke('mutate_workspace',{revision:a.revision,action:'save_market',payload:marketInput});
   b=await B.invoke('mutate_workspace',{revision:b.revision,action:'save_project',payload:project('成员本机项目','MEMBER-LOCAL')});
   const memberId=(await B.invoke('get_local_device')).device_id;
-  await A.invoke('create_workgroup',{name:'共享验收组',port:48041});const invitation=await A.invoke('get_workgroup_invitation');
-  await assert.rejects(()=>B.invoke('join_workgroup',{name:'名称不匹配',key:invitation.key,port:48042}));
+  await A.invoke('create_workgroup',{name:'共享验收组',port:50987});const invitation=await A.invoke('get_workgroup_invitation');
+  await assert.rejects(()=>B.invoke('join_workgroup',{name:'名称不匹配',key:invitation.key,port:50988}));
   await click(B,'加入工作组');
   assert(!(await B.evaluate(`document.querySelector('.workgroup-page form').innerText.includes('工作组名称')`)));
   await click(B,'高级设置');
-  await input(B,'.workgroup-page form input[role="spinbutton"]','48042');
+  await input(B,'.workgroup-page form input[role="spinbutton"]','50988');
   await input(B,'input[placeholder="粘贴管理员发来的邀请"]',invitation.key);
   await click(B,'加入并连接');
   await until(async()=>{const s=await B.invoke('get_workgroup_status');return s.devices.some(d=>d.role==='admin'&&d.connected);},'signed roster connected');
@@ -131,14 +131,20 @@ function putPackage(directory,{version=updateVersion,seed=81,changed=false,platf
 
   await point(B,editor,true);await input(B,'.tt-cell-editor input','冲突草稿保留');
   await A.invoke('edit_shared_workspace',{revision:changed.revision,action:'save_project',payload:{...changed.data.projects[0],name:'管理员并发修改'}});
-  await point(B,'.tm-title');await text(B,'数据版本已变化');
-  assert.equal(await B.evaluate("document.querySelector('.tt-cell-editor input').value"),'冲突草稿保留');
+  await point(B,'.tm-title');
+  await until(async()=> (await B.invoke('read_workspace_sync')).edits.some(edit=>
+    edit.own&&edit.issue&&edit.payload.name==='冲突草稿保留'),'conflicting project name retained in the member queue');
   assert.equal((await shared(A)).snapshot.data.projects[0].name,'管理员并发修改');
-  await B.evaluate("document.querySelector('.tt-cell-editor input').focus()");
-  await B.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});await ready(B);
-  await click(B,'立即刷新');await text(B,'管理员并发修改');
+  await B.evaluate("document.querySelector('.tm-sync-button').click()");
+  await until(()=>B.evaluate("document.querySelector('.tm-sync-comparison')?.textContent.includes('冲突草稿保留')"),'member conflict comparison preserves original input');
+  await click(B,'撤回我的修改','[data-sync-conflict]');
+  await until(()=>B.evaluate("Boolean(document.querySelector('.ant-modal-confirm'))"),'withdrawal confirmation');
+  await point(B,'.ant-modal-confirm .ant-btn-primary');
+  await until(async()=> !(await B.invoke('read_workspace_sync')).edits.some(edit=>edit.own&&edit.issue),'team value settles the conflicting edit');
+  await point(B,'.ant-modal-close');
+  await text(B,'管理员并发修改');
   assert.deepEqual((await local(B)).data,b.data);
-  record('concurrent revision conflict retains the member draft, rejects overwrite and allows a manual reconciliation');
+  record('concurrent revision conflict retains the original member edit and withdrawal preserves the team value');
 
   const beforeRename=(await shared(A)).snapshot.revision;
   await nav(A,'人员管理');await waitForRevision(A,beforeRename);await text(A,'验收人员');
@@ -256,7 +262,8 @@ function putPackage(directory,{version=updateVersion,seed=81,changed=false,platf
   putPackage(admin.dir,{version:'0.1.9'});assert.equal(await B.invoke('check_group_update'),null);
   digest=putPackage(admin.dir,{changed:true});
   await assert.rejects(()=>B.invoke('download_group_update',{digest}),/内容校验/);
-  assert.equal(fs.readdirSync(path.join(member.dir,'ota-cache')).filter(name=>name.endsWith('.exe')).length,0);
+  const otaCache=path.join(member.dir,'ota-cache');
+  assert.equal((fs.existsSync(otaCache)?fs.readdirSync(otaCache):[]).filter(name=>name.endsWith('.exe')).length,0);
   digest=putPackage(admin.dir);
   await point(A,'header [aria-label="软件更新"]');await text(A,'打开发布目录');await point(A,'.ant-modal-close');
   await point(B,'header [aria-label="软件更新"]');await text(B,'检查客户端更新');
@@ -281,7 +288,7 @@ function putPackage(directory,{version=updateVersion,seed=81,changed=false,platf
   const {group_id:groupId}=await B.invoke('get_workgroup_status');
   await until(async()=>(await B.invoke('offline_workspace',{sync:false})).snapshot?.revision===committed.revision,'member has the last shared revision');
   await close(admin);admin=null;
-  await assert.rejects(()=>shared(B),/工作组/);
+  await assert.rejects(()=>shared(B),/workgroup_timeout|工作组/);
   assert.deepEqual((await local(B)).data,b.data);
   const memberDatabase=path.join(member.dir,'teammanager.db');
   await close(member);member=null;
@@ -296,11 +303,12 @@ function putPackage(directory,{version=updateVersion,seed=81,changed=false,platf
     delete cached.base.dailyRevision;
     assert.equal(db.prepare('UPDATE collaboration_local SET data=? WHERE group_id=? AND kind=?').run(JSON.stringify(cached),...key).changes,1);
   }finally{db.close();}
-  member=await start('B',20242,{},'overview');B=member.cdp;
-  await onPage(B,'工作总览');await text(B,'等待连接管理员');
+  member=await start('B',22988,{},'overview');B=member.cdp;
+  await onPage(B,'工作总览');
+  await until(()=>B.evaluate("document.querySelector('.tm-sync-button')?.dataset.syncTone==='pending'"),'member shows a cached workspace while administrator is offline');
   assert(await B.evaluate("![...document.querySelectorAll('.tm-nav-link')].find(e=>e.innerText.includes('项目管理')).disabled"));
   assert(!(await B.evaluate('document.body.innerText')).includes('成员本机项目'));
-  admin=await start('A',20241,{},'overview');A=admin.cdp;
+  admin=await start('A',22987,{},'overview');A=admin.cdp;
   await onPage(A,'工作总览');await onPage(B,'工作总览');
   assert.deepEqual((await shared(A)).snapshot,committed);
   assert.equal(committed.data.marketOpportunities.find(item=>item.id===marketId).pinned,true);

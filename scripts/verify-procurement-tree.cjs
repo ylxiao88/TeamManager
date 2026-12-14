@@ -80,9 +80,12 @@ async function saved(cdp,revision){
     assert.equal(layout.emphasis,'650');
     assert.equal(layout.body,'400');
   }
+  const toggleSelector=`${root} .tt-expand`;
   await click(cdp,label(`收起采购节点：${title}`));
+  await cdp.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   await gone(cdp,childrenOf);
-  await click(cdp,label(`展开采购节点：${title}`));
+  await click(cdp,toggleSelector);
+  await until(()=>cdp.evaluate(`document.querySelector(${JSON.stringify(toggleSelector)})?.getAttribute('aria-expanded')==='true'`),'purchase node expanded again');
   await ready(cdp,childrenOf);
   assert.equal((await shared(cdp)).revision,state.revision);
   record('purchase nodes start expanded, use the shared indentation and root emphasis, and collapse without writes');
@@ -125,13 +128,18 @@ async function saved(cdp,revision){
   const added=find(state).steps.at(-1);
   assert.deepEqual([added.name,added.ownerId,added.note],['交付复核',ownerId,'待复核']);
   await click(cdp,`${root} .tt-title`,1,'right');
-  await click(cdp,'.tt-context-menu [role=menuitem]');
+  await ready(cdp,'[role="menu"] [role="menuitem"]');
+  await cdp.evaluate("[...document.querySelectorAll('[role=menuitem]')].find(item=>item.textContent.trim()==='更多行操作').click()");
+  await ready(cdp,'.tt-context-menu [role=menuitem]');
+  await cdp.evaluate("document.querySelector('.tt-context-menu [role=menuitem]').click()");
   await ready(cdp,draft);
   await escape(cdp);
   await gone(cdp,draft);
   assert.equal((await shared(cdp)).revision,state.revision);
   await click(cdp,label('删除采购节点：交付复核'));
-  await click(cdp,'.ant-modal-confirm .ant-btn-primary');
+  await ready(cdp,'.ant-modal-confirm');
+  await cdp.evaluate("document.querySelector('.ant-modal-confirm .ant-btn-primary').click()");
+  await gone(cdp,'.ant-modal-confirm');
   state=await saved(cdp,state.revision);
   assert.deepEqual(find(state).steps.map(item=>item.id),purchase.steps.map(item=>item.id));
   assert.equal(await cdp.evaluate(`document.querySelector(${JSON.stringify(label('删除采购节点：其他节点'))}).disabled`),true);

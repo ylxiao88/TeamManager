@@ -1,6 +1,6 @@
 //! Execute only the bundled, versioned workspace rules; request values are never executable code.
 use boa_engine::{
-    Context, JsNativeError, JsString, JsValue, NativeFunction, Source, js_string, property::Attribute,
+    Context, JsNativeError, JsString, JsValue, NativeFunction, Source, js_string,
 };
 use serde_json::Value;
 use tm_core::error::DomainError;
@@ -34,15 +34,48 @@ pub fn evaluate(input: Value) -> Result<Value, DomainError> {
     if text.len() > limit {
         return Err(error("工作台请求超过容量，未修改数据".into()));
     }
+    let (reply, result) = std::sync::mpsc::channel();
+    dispatch((text, reply))?;
+    result.recv().map_err(|_| DomainError::Storage("工作台规则执行失败，数据未提交".into()))?
+}
+
+type Job = (String, std::sync::mpsc::Sender<Result<Value, DomainError>>);
+
+// A worker handles exactly one request. Its Boa heap, globals and GC never
+// survive into another edit. Only the next empty engine is prepared ahead.
+fn start_rules(initial: Option<Job>) -> std::io::Result<std::sync::mpsc::SyncSender<Job>> {
+    // A zero-capacity handoff cannot succeed after an idle timeout.
+    let (sender, receiver) = std::sync::mpsc::sync_channel(0);
     std::thread::Builder::new()
         .name("workspace-rules".into())
         .stack_size(8 * 1024 * 1024)
-        .spawn(move || evaluate_inner(text))
-        .map_err(|e| DomainError::Storage(format!("启动规则线程失败：{e}")))?
-        .join()
-        .map_err(|_| DomainError::Storage("工作台规则执行失败，数据未提交".into()))?
+        .spawn(move || {
+            let context = init_context();
+            let job = initial.or_else(|| receiver.recv_timeout(std::time::Duration::from_secs(15)).ok());
+            if let Some((text, reply)) = job {
+                let output = context.and_then(|mut ctx| evaluate_inner(&mut ctx, &text));
+                let _ = reply.send(output);
+            }
+        })?;
+    Ok(sender)
 }
-fn evaluate_inner(text: String) -> Result<Value, DomainError> {
+
+fn dispatch(job: Job) -> Result<(), DomainError> {
+    use std::sync::{Mutex, mpsc};
+    static NEXT: Mutex<Option<mpsc::SyncSender<Job>>> = Mutex::new(None);
+    let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
+    let pending = match next.take() {
+        Some(sender) => sender.send(job).err().map(|err| err.0),
+        None => Some(job),
+    };
+    if let Some(job) = pending {
+        start_rules(Some(job))
+            .map_err(|e| DomainError::Storage(format!("启动规则线程失败：{e}")))?;
+    }
+    *next = start_rules(None).ok();
+    Ok(())
+}
+fn init_context() -> Result<Context, DomainError> {
     let error = |message: String| DomainError::ConstraintViolation(message);
     let mut context = Context::default();
     context
@@ -73,21 +106,22 @@ fn evaluate_inner(text: String) -> Result<Value, DomainError> {
         ))))
         .map_err(|e| error(format!("工作台规则初始化失败：{e}")))?;
 
-    context
-        .register_global_property(
-            js_string!("__request"),
-            JsString::from(text.as_str()),
-            Attribute::all(),
-        )
+    Ok(context)
+}
+
+fn evaluate_inner(context: &mut Context, text: &str) -> Result<Value, DomainError> {
+    let error = |message: String| DomainError::ConstraintViolation(message);
+    let function = context.global_object().get(js_string!("workspaceEngine"), context)
         .map_err(|e| error(e.to_string()))?;
-    let output = context
-        .eval(Source::from_bytes("workspaceEngine(__request)"))
+    let output = function.as_callable()
+        .ok_or_else(|| error("工作台规则入口无效".into()))?
+        .call(&JsValue::undefined(), &[JsString::from(text).into()], context)
         .map_err(|e| error(format!("工作台校验失败：{e}")))?;
     let output = output
         .as_string()
         .ok_or_else(|| error("工作台规则未返回有效结果".into()))?
         .to_std_string_escaped();
-    let output: Value = serde_json::from_str(&output).map_err(|e| error(e.to_string()))?;
+    let mut output: Value = serde_json::from_str(&output).map_err(|e| error(e.to_string()))?;
     if output["ok"] != true {
         return Err(error(
             output["error"]
@@ -96,14 +130,7 @@ fn evaluate_inner(text: String) -> Result<Value, DomainError> {
                 .to_owned(),
         ));
     }
-    context
-        .register_global_property(
-            js_string!("__request"),
-            JsValue::undefined(),
-            Attribute::all(),
-        )
-        .map_err(|e| error(e.to_string()))?;
-    Ok(output["result"].clone())
+    Ok(output["result"].take())
 }
 
 #[cfg(test)]
@@ -120,6 +147,25 @@ mod tests {
             assert_eq!(length.as_number(), Some(bytes as f64));
         }
     }
+    #[test]
+    fn concurrent_rules_do_not_mix_inputs_across_fresh_contexts() {
+        let jobs: Vec<_> = (0..4).map(|client| std::thread::spawn(move || {
+            for edit in 0..18 {
+                let code = format!("C{client}-{edit}");
+                let result = evaluate(json!({
+                    "kind":"mutate","data":{"people":[],"projects":[],"tasks":[],"procurements":[]},
+                    "revision":0,"action":"save_project",
+                    "payload":{"name":code,"code":code,"description":"","ownerId":"","memberIds":[],
+                        "status":"active","priority":"medium","startDate":"","dueDate":"","budget":0},
+                    "actor":"本机","at":"2026-10-27T00:00:00Z"
+                })).unwrap();
+                assert_eq!(result["data"]["projects"][0]["code"],code);
+                assert_eq!(result["data"]["projects"].as_array().unwrap().len(),1);
+            }
+        })).collect();
+        for job in jobs { job.join().unwrap(); }
+    }
+
     #[test]
     fn bundled_rules_run_natively_and_never_evaluate_payload_strings() {
         let empty = json!({"people":[],"projects":[],"tasks":[],"procurements":[]});

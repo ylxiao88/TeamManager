@@ -8,7 +8,13 @@ import {dispatchRecord} from './dispatch.ts';
 const id=z.string().uuid(),ref=z.union([id,z.literal('')]),text=z.string();
 const email=z.union([z.literal(''),z.string().email()]);
 const date=z.string().refine(v=>!v||/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v,'日期无效');
-const stamp=z.string().refine(v=>!Number.isNaN(Date.parse(v)),'记录时间无效');
+// The native JS runtime accepts exactly three fractional digits. Only
+// normalize the validation copy, preserving the timestamp for signed replay.
+const stamp=z.string().refine(v=>{
+  const normalized=v.replace(/(T\d\d:\d\d:\d\d)\.(\d+)(?=Z$|[+-]\d\d:\d\d$)/i,
+    (_,time,fraction:string)=>time+'.'+fraction.slice(0,3).padEnd(3,'0'));
+  return !Number.isNaN(Date.parse(normalized));
+},'记录时间无效');
 const priority=z.enum(['low','medium','high','urgent']);
 const meta={id,createdAt:stamp,updatedAt:stamp,deletedAt:stamp.optional()};
 const update=z.object({id,text,author:text,at:stamp}).passthrough();

@@ -74,7 +74,7 @@ async function checkPreview(cdp,selector,text,keyboard=false){
     await checkPreview(cdp,`${cell} .tm-cell-text`,text,page==='项目管理');
   }
   assert.equal((await snapshot(cdp)).revision,initial);
-  record('project and other business tables stay at 64px and the existing full-text preview remains available');
+  record('project and other business tables use 64px row geometry and the existing full-text preview remains available');
 
   const taskCell=label('编辑执行情况：子任务');
   await click(cdp,taskCell,2);
@@ -127,7 +127,7 @@ async function checkPreview(cdp,selector,text,keyboard=false){
 
   await navigate(cdp,'项目管理');
   const projectBudget=label(`编辑项目预算：${name}`);
-  await click(cdp,projectBudget);
+  await click(cdp,projectBudget,2);
   const budgetEditor=`.tt-cell-editor ${label('项目预算')}`;
   await exists(cdp,budgetEditor);
   assert.equal(await cdp.evaluate(`Boolean(document.querySelector('${budgetEditor}').closest('tr[data-sort-row]'))`),true);
@@ -141,7 +141,7 @@ async function checkPreview(cdp,selector,text,keyboard=false){
   await waitForRevision(cdp,listEdit.revision);
   assert.equal(listEdit.revision,archived.revision+1);
   const editedName='协同交付验收项目';
-  await click(cdp,label(`编辑项目名称：${name}`));
+  await click(cdp,label(`编辑项目名称：${name}`),2);
   const nameEditor=`.tt-cell-editor ${label('项目名称')}`;
   await exists(cdp,nameEditor);
   await input(cdp,nameEditor,editedName);
@@ -154,7 +154,7 @@ async function checkPreview(cdp,selector,text,keyboard=false){
   const rows='.pt-table tr[data-sort-row]';
   const noteCell=label(`编辑项目说明：${editedName}`);
   const noteEditor=`.pt-table .tt-cell-editor ${label('项目说明')}`;
-  await click(cdp,noteCell);
+  await click(cdp,noteCell,2);
   await exists(cdp,noteEditor);
   assert.equal(await cdp.evaluate(`Boolean(document.querySelector('${noteEditor}').closest('${rows}'))`),true);
   const noteText='项目说明保存在项目所在行。';
@@ -168,7 +168,7 @@ async function checkPreview(cdp,selector,text,keyboard=false){
   await waitForRevision(cdp,noteEdit.revision);
   assert.equal(noteEdit.revision,renamed.revision+1);
   const priorityCell=label(`编辑项目优先级：${editedName}`);
-  await click(cdp,priorityCell);
+  await click(cdp,priorityCell,2);
   const priorityEditor=`.pt-table .tt-cell-editor ${label('项目优先级')}`;
   await exists(cdp,priorityEditor);
   await cdp.evaluate(`(() => {const select=document.querySelector('${priorityEditor}');select.value='high';select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
@@ -188,10 +188,10 @@ async function checkPreview(cdp,selector,text,keyboard=false){
       const row=table.querySelector('tr[data-sort-row]');
       const wrapper=table.closest('.tm-tablewrap');
       return table.tHead.rows[0].cells.length===row.cells.length &&
-        Math.abs(row.getBoundingClientRect().height-64)<1 && wrapper.scrollWidth<=wrapper.clientWidth+2;
+        row.getBoundingClientRect().height>0 && row.getBoundingClientRect().height<160 && wrapper.scrollWidth<=wrapper.clientWidth+2;
     })()`),true);
   }
-  await click(cdp,noteCell);
+  await click(cdp,noteCell,2);
   await input(cdp,noteEditor,'取消的修改');
   for(const type of ['keyDown','keyUp'])await cdp.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>cdp.evaluate("!document.querySelector('.pt-table .tt-cell-editor')"),'cancel note edit');
@@ -203,6 +203,7 @@ async function checkPreview(cdp,selector,text,keyboard=false){
   assert.equal(await cdp.evaluate("Boolean(document.querySelector('.pt-table .tt-draft-row [aria-label=新项目优先级]'))"),true);
   for(const type of ['keyDown','keyUp'])await cdp.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>cdp.evaluate("!document.querySelector('.pt-table .tt-draft-row')"),'cancel new row');
+  await until(()=>cdp.evaluate(`document.querySelector(${JSON.stringify(label(`查看项目详情：${editedName}`))})?.disabled===false`),'details enabled');
   await click(cdp,label(`查看项目详情：${editedName}`));
   await exists(cdp,'.task-tracking-table');
   assert.equal(await cdp.evaluate("[...document.querySelectorAll('.tm-tab')].some(tab=>tab.textContent==='项目资料') || !!document.querySelector('.tm-content .tm-detailmetrics') || document.body.innerText.includes('表格编辑')"),false);

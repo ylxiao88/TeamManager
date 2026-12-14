@@ -59,7 +59,7 @@ async function textIn(client,selector,label){
     await textIn(client,recent,'恢复交办验收');
     assert(await client.evaluate(`document.querySelectorAll(${quote(`${recent} .tm-listitem`)}).length<=5`));
     await clickText(client,`${recent} button`,'查看全部');
-    const team='[aria-label="活动记录"]';
+    const team='section[aria-label="活动记录"]';
     await textIn(client,team,'本项目验收');
     await textIn(client,team,'其他项目的记录');
     await navigate(client,'项目管理');
@@ -79,7 +79,7 @@ async function textIn(client,selector,label){
     assert.equal(await client.evaluate(`document.querySelector(${quote(archivedRow)}).dataset.level`),'2');
     await navigate(client,'任务跟踪');
     await clickText(client,'.tt-toolbar button','已删除');
-    const deleted='[aria-label="已删除任务"]';
+    const deleted='table[aria-label="已删除任务"]';
     await textIn(client,deleted,'其他项目的记录');
     await clickText(client,`${deleted} button`,'恢复');
     snapshot=await until(async()=>{
@@ -92,7 +92,7 @@ async function textIn(client,selector,label){
 
     await navigate(client,'工作总览');
     await clickText(client,'[aria-label="交办事项"] button','已删除');
-    const deletedDispatch='[aria-label="已删除交办"]';
+    const deletedDispatch='table[aria-label="已删除交办"]';
     await textIn(client,deletedDispatch,'恢复交办验收');
     await clickText(client,`${deletedDispatch} button`,'恢复');
     await until(async()=>(await shared(client)).data.dispatches.some(item=>item.id===dispatchId&&!item.deletedAt),'交办恢复并保留原 ID');

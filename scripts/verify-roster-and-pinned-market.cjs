@@ -1,7 +1,7 @@
 const { assert, children, clients, close, fs, input, path, record, results, runDir, start, until, waitForRevision } =
   require('./desktop-acceptance-harness.cjs');
 const version = process.env.TM_PREVIEW_EXPECTED_VERSION || '0.2.38-beta.1';
-const floatingOwners = version === '0.2.38-beta.3';
+const floatingOwners = version === '0.2.38-beta.3' || version === '0.2.49-beta.4';
 const ownerOptions = floatingOwners ? '.tm-person-picker-panel:popover-open [role=option]' : '.dispatch-owner-picker label';
 const ownerText = floatingOwners ? "label.querySelector('span').firstChild.textContent" : 'label.textContent.trim()';
 
@@ -12,7 +12,7 @@ const navigate = async (cdp, name) => {
 
 async function pressEnter(cdp) {
   for (const type of ['keyDown', 'keyUp']) {
-    await cdp.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await cdp.send('Input.dispatchKeyEvent', { type, key: 'Enter', modifiers: 2, code: 'Enter', windowsVirtualKeyCode: 13 });
   }
 }
 

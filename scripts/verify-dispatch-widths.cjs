@@ -21,12 +21,13 @@ async function drag(cdp,dx){
   await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
   await cdp.send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount:1});
   await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:point.x+dx,y:point.y,button:'left',buttons:1});
+  await cdp.evaluate('new Promise(resolve=>requestAnimationFrame(resolve))');
   await cdp.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:point.x+dx,y:point.y,button:'left',clickCount:1});
 }
 
 (async()=>{
   let app=await start('A',20895),cdp=app.cdp;
-  assert.equal((await cdp.invoke('get_app_info')).version,'0.2.39-beta.1');
+  assert.equal((await cdp.invoke('get_app_info')).version,process.env.TM_PREVIEW_EXPECTED_VERSION||'0.2.49-beta.4');
   await cdp.invoke('create_workgroup',{name:'隔离交办列宽验收',port:49695});
   let snapshot=await cdp.invoke('initialize_shared_workspace',{copyLocalProjects:false});
   const edit=async(action,payload)=>{snapshot=await cdp.invoke('edit_shared_workspace',{revision:snapshot.revision,action,payload});};
@@ -39,6 +40,7 @@ async function drag(cdp,dx){
   await cdp.send('Emulation.setDeviceMetricsOverride',{width:880,height:900,deviceScaleFactor:1,mobile:false});
   await go(cdp,'工作总览');
   await until(()=>cdp.evaluate(`Boolean(document.querySelector(${q(handle)}))`),'team resize separator');
+  await cdp.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   const before=await layout(cdp);
   await drag(cdp,32);
   const team=await until(async()=>{const current=await layout(cdp);return current.goalShare!==before.goalShare&&current;},'resize the team table');

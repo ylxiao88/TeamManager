@@ -31,10 +31,10 @@ async function point(cdp,selector,position=.5,clickCount=1) {
 async function headers(cdp) {
   const styles=await until(()=>cdp.evaluate(`(()=>{
     const cells=[...document.querySelectorAll('thead th')].filter(th=>th.textContent.trim()&&th.getClientRects().length);
-    return cells.length&&cells.map(th=>[th.textContent,getComputedStyle(th).fontSize,getComputedStyle(th).fontWeight,getComputedStyle(th).textAlign]);
+    return cells.length&&cells.map(th=>[th.textContent,getComputedStyle(th).fontSize,getComputedStyle(th).fontWeight,getComputedStyle(th).textAlign,th.matches('.task-tracking-table thead th[data-task-column]')&&th.closest('.tm-tablewrap').clientWidth<=690]);
   })()`),'visible table headers');
-  for(const [label,size,weight,align] of styles) {
-    assert.deepEqual([size,weight,align],['14px','700','center'],label);
+  for(const [label,size,weight,align,compactTaskColumn] of styles) {
+    assert.deepEqual([size,weight,align],[compactTaskColumn?'13px':'14px','700','center'],label);
   }
 }
 
@@ -45,8 +45,8 @@ const shared=async cdp=>(await cdp.invoke('get_shared_workspace')).snapshot;
 (async()=>{
   let admin,member;
   try {
-    admin=await start('A',20671);
-    member=await start('B',20672);
+    admin=await start('A',22994);
+    member=await start('B',22995);
     let local=await admin.cdp.invoke('get_workspace');
     const seed=async(action,payload)=>{local=await admin.cdp.invoke('mutate_workspace',{revision:local.revision,action,payload});};
     await seed('save_project',project('项目进度验收','PLAN-2026'));
@@ -56,9 +56,9 @@ const shared=async cdp=>(await cdp.invoke('get_shared_workspace')).snapshot;
     await seed('save_task',task(first.id,'待完成节点','todo'));
     await seed('save_task',task(first.id,'档案节点','done'));
     await seed('archive',{kind:'task',id:local.data.tasks.at(-1).id});
-    await admin.cdp.invoke('create_workgroup',{name:'项目进度验收组',port:48471});
+    await admin.cdp.invoke('create_workgroup',{name:'项目进度验收组',port:50994});
     const {key}=await admin.cdp.invoke('get_workgroup_invitation');
-    await member.cdp.invoke('join_workgroup',{key,port:48472});
+    await member.cdp.invoke('join_workgroup',{key,port:50995});
     await admin.cdp.invoke('initialize_shared_workspace',{copyLocalProjects:true});
     await until(async()=>!!await shared(member.cdp),'member receives workspace');
 
@@ -101,9 +101,9 @@ const shared=async cdp=>(await cdp.invoke('get_shared_workspace')).snapshot;
     await until(()=>admin.cdp.evaluate(`[...document.querySelectorAll('.tm-listitem')].some(item=>item.textContent.includes('项目进度验收')&&item.textContent.includes('${draggedValue}%'))`),'overview reuses saved project progress');
     record('click and drag save project progress exactly once per gesture, synchronize to the administrator, and update the overview');
 
-    assert.equal(await B.evaluate('document.querySelectorAll(".pt-table thead th").length'),8);
-    assert.equal(await B.evaluate(`document.querySelector(${JSON.stringify(progressRow+' td:first-child .pt-code')}).textContent`),'PLAN-2026');
-    assert.equal(await B.evaluate(`Boolean(document.querySelector(${JSON.stringify(row(second.id)+' .pt-code')}))`),false);
+    assert.equal(await B.evaluate('document.querySelectorAll(".pt-table thead th").length'),10);
+    assert.equal(await B.evaluate(`document.querySelector(${JSON.stringify(progressRow+' .pt-name .pt-code')}).textContent`),'PLAN-2026');
+    assert.equal(await B.evaluate(`document.querySelector(${JSON.stringify(row(second.id)+' .pt-name .pt-code')})?.textContent.trim()??''`),'');
     await point(B,progressRow+' .pt-code',.5,2);
     await input(B,'.tt-cell-editor input[aria-label="项目编号"]','PLAN-UPDATED');
     await point(B,'.tm-title');
@@ -141,7 +141,7 @@ const shared=async cdp=>(await cdp.invoke('get_shared_workspace')).snapshot;
     await B.send('Emulation.clearDeviceMetricsOverride');
     await navigate(B,'项目管理');
     await B.screenshot('project-progress-table');
-    record('business, system and archive headers render in 14px bold centered type at both desktop widths');
+    record('business, system and archive headers remain bold and centered at 880 and 1180 pixels, with the 13px task-column typography');
 
     const revision=(await shared(admin.cdp)).revision;
     await until(async()=>(await B.invoke('offline_workspace',{sync:false})).snapshot?.revision===revision,'member cache filled');
@@ -156,13 +156,13 @@ const shared=async cdp=>(await cdp.invoke('get_shared_workspace')).snapshot;
     },'project progress queued offline');
     assert.equal(queued.edits[0].action,'set_project_progress');
     assert.equal(queued.snapshot.data.projects[0].progress,offlineValue);
-    await until(()=>B.evaluate(`Boolean(document.querySelector('.tt-toolbar .tm-button.primary:enabled')&&document.querySelector('.tm-top [title="刷新数据"]:enabled'))`),'offline save settled in the UI');
+    await until(()=>B.evaluate(`!document.querySelector('.tt-cell-editor,.tt-draft-row')`),'offline save editor closed');
     await navigate(B,'工作总览');
     await close(member);member=null;
-    member=await start('B',20672,{},'overview');
+    member=await start('B',22995,{},'overview');
     const restarted=await member.cdp.invoke('offline_workspace',{sync:false});
     assert.equal(restarted.snapshot.data.projects[0].progress,offlineValue);
-    admin=await start('A',20671,{},'overview');
+    admin=await start('A',22994,{},'overview');
     const replayed=await saved(offlineValue);
     assert.equal(replayed.revision,revision+1);
     await until(async()=>(await member.cdp.invoke('offline_workspace',{sync:false})).edits.length===0,'outbox cleared');

@@ -15,7 +15,7 @@ async function navigate(cdp,page){
     if(!button)return false; button.click(); return true;
   })()`),page);
 }
-async function pointer(cdp,selector){
+async function pointer(cdp,selector,count=1){
   const point=await until(()=>cdp.evaluate(`(() => {
     const node=document.querySelector(${JSON.stringify(selector)});
     if(!node)return false;
@@ -24,7 +24,7 @@ async function pointer(cdp,selector){
     return node.contains(document.elementFromPoint(x,y))&&{x,y};
   })()`),'visible '+selector);
   await cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
-  for(const type of ['mousePressed','mouseReleased'])await cdp.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+  for(const type of ['mousePressed','mouseReleased'])await cdp.send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:count});
 }
 async function choose(cdp,selector,value){
   await cdp.evaluate(`(() => {
@@ -113,7 +113,7 @@ async function layout(cdp,width){
     const expected={};
     for(const column of definitions){
       const {title,kind}=column.config;
-      await pointer(cdp,`${table} ${label(`编辑${title}：${taskName}`)}`);
+      await pointer(cdp,`${table} ${label(`编辑${title}：${taskName}`)}`,2);
       await until(()=>exists(cdp,`${table} .tt-cell-editor`),'editor for '+title);
       const control=`${table} .tt-cell-editor ${label(title)}`;
       switch(kind){
@@ -169,7 +169,7 @@ async function layout(cdp,width){
     const update=await shared(cdp);
     assert.equal(update.data.taskCustomColumns.find(column=>column.id===textColumn.id).config.title,'验收说明');
     assert.equal(task(update,id).customFields[textColumn.id],expected[textColumn.id]);
-    await pointer(cdp,`${table} ${label(`编辑验收说明：${taskName}`)}`);
+    await pointer(cdp,`${table} ${label(`编辑验收说明：${taskName}`)}`,2);
     await cdp.screenshot('project-task-custom-editor-1180');
     await input(cdp,`${table} .tt-cell-editor ${label('验收说明')}`,'');
     await pointer(cdp,'.tm-title');

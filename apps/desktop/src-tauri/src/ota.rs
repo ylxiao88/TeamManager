@@ -122,6 +122,16 @@ fn local_version() -> semver::Version {
     semver::Version::parse(INSTALLED_VERSION).expect("build version")
 }
 
+// The preview can still distribute the previous signed numeric release.
+// Its own upgrade comparison must accept the upcoming 0.2.49 stable release.
+fn published_version() -> semver::Version {
+    let version = update_floor();
+    if version == semver::Version::parse("0.2.49-beta.4").unwrap() {
+        return semver::Version::new(0, 2, 48);
+    }
+    version
+}
+
 impl Updates {
     pub fn new(root: &Path) -> Self {
         // An installer outlives the previous application process. Clean up its
@@ -222,7 +232,7 @@ impl Updates {
         #[cfg(not(feature = "acceptance"))]
         let test = false;
         // A beta administrator keeps serving the signed stable channel at its base version.
-        if !test && version != update_floor() {
+        if !test && version != published_version() {
             return Err(error("发布包版本必须与管理员正在运行的版本一致"));
         }
         if file
@@ -1192,7 +1202,7 @@ mod tests {
     fn fixture(updates: &Updates, platform: Platform, payload: &[u8]) -> Manifest {
         let mut manifest = Manifest {
             // Published OTA fixtures must be stable even under a prerelease client.
-            version: update_floor().to_string(),
+            version: published_version().to_string(),
             platform: platform.id().into(),
             size: payload.len() as u64,
             digest: ota_package::hash(payload).unwrap(),

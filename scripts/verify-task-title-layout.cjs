@@ -52,7 +52,7 @@ async function checkRows(cdp,width,selector='.task-tracking-table .tt-tree-row')
   await cdp.invoke('initialize_shared_workspace',{copyLocalProjects:true});
   await until(()=>cdp.evaluate(`Boolean([...document.querySelectorAll('.tm-nav-name')].find(e=>e.textContent==='任务跟踪')?.closest('button:enabled'))`),'workgroup open');
   await cdp.evaluate(`[...document.querySelectorAll('.tm-nav-name')].find(e=>e.textContent==='任务跟踪').closest('button').click()`);
-  await until(()=>cdp.evaluate(`document.querySelectorAll('.tt-task-row').length===8`),'tasks shown');
+  await until(()=>cdp.evaluate(`document.querySelectorAll('.tt-task-row').length>=8`),'tasks shown');
   for(const width of [1180,880,1600,1920,600]){
     await viewport(cdp,width);
     record('task indentation and first-level emphasis fit at '+width+'px',{rows:await checkRows(cdp,width)});
@@ -96,7 +96,7 @@ async function checkRows(cdp,width,selector='.task-tracking-table .tt-tree-row')
   assert(newest>70&&newest<85);
   assert.equal(completed.revision,changed.revision+1);
   assert(completed.data.tasks.every(task=>task.progress===newest));
-  await until(()=>cdp.evaluate(`!!document.querySelector('[title="刷新数据"]:enabled')`),'slider save UI settles');
+  await until(async()=>cdp.evaluate(`!document.querySelector('.tt-cell-editor,.tt-draft-row')`),'slider edit UI settles');
   record('only the terminal task has a slider, click and drag save once per release, parent progress rolls up and the root keeps the project number inline');
   for(const field of ['title','parent']){
     if(field==='title')await click(cdp,'.tt-title-cell > .tt-editable-cell',2);

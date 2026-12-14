@@ -26,7 +26,7 @@ const assertView=async(cdp,label)=>{
   assert.equal(await cdp.evaluate(`!!document.querySelector('.tm-overview-links, .market-overview')&&[...document.querySelectorAll('h2')].some(el=>el.textContent==='项目进展')`),!isPersonal);
 };
 const firstLetters=(cdp,rows)=>cdp.evaluate(`${JSON.stringify(rows)}.map(id=>document.querySelector('[data-sort-row="'+id+'"] .tm-avatar-initial')?.textContent)`);
-const footer=(cdp,text)=>until(()=>cdp.evaluate(`document.querySelector('.desktop-workspace-footer')?.innerText.trim()===${JSON.stringify(text)}`),text);
+const footer=(cdp,text)=>until(()=>cdp.evaluate(`document.querySelector('.desktop-workspace-footer')?.innerText.trim().replace(/^测试数据 · /,"")===${JSON.stringify(text)}`),text);
 const sharedFooter=(cdp,snapshot,version)=>{
   assert(Number.isFinite(Date.parse(snapshot.revisionAt)));
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(snapshot.revisionAt));
@@ -44,7 +44,7 @@ const sharedFooter=(cdp,snapshot,version)=>{
     const A=admin.cdp,B=member.cdp;
     const {version}=await A.invoke('get_app_info');
     const config=JSON.parse(fs.readFileSync(path.join(root,'apps/desktop/src-tauri/tauri.conf.json'),'utf8'));
-    assert.equal(version,config.version);
+    assert.equal(version,process.env.TM_PREVIEW_EXPECTED_VERSION||config.version);
     await footer(A,`连接工作组后即可使用团队项目 · 软件版本 ${version}`);
     let local=await A.invoke('get_workspace');
     const seed=async(action,payload)=>{local=await A.invoke('mutate_workspace',{revision:local.revision,action,payload});};

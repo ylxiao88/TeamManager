@@ -1,7 +1,7 @@
 const {assert,children,click,clients,close,delay,fs,input,path,record,results,runDir,start,until,waitForRevision}=require('./desktop-acceptance-harness.cjs');
 const q=JSON.stringify;
 const version=process.env.TM_PREVIEW_EXPECTED_VERSION||'0.2.38-beta.3';
-const teamPickers=version==='0.2.38-beta.4';
+const teamPickers=version.startsWith('0.2.49-');
 const label=text=>`[aria-label=${q(text)}]`;
 const popup='.tm-person-picker-panel:popover-open';
 const shared=async cdp=>(await cdp.invoke('get_shared_workspace')).snapshot;
@@ -144,8 +144,10 @@ const go=async(cdp,page)=>{
   assert.equal(await cdp.evaluate(`document.querySelector(${q(popup+' [aria-selected=true]')}).value`),a.id);
   record('新增行也使用浮动名单，多选留在当前输入行');
   for(const type of ['keyDown','keyUp'])await cdp.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until(()=>cdp.evaluate("!document.querySelector('.tm-person-picker-panel:popover-open')&&!!document.querySelector('.market-table .tt-draft-row')"),'picker closed but new row preserved');
+  for(const type of ['keyDown','keyUp'])await cdp.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>cdp.evaluate("!document.querySelector('.market-table .tt-draft-row')"),'exit market draft');
-  await until(()=>cdp.evaluate(`!document.querySelector(${q('.tm-top [title="刷新数据"]')}).disabled`),'navigation ready after cancelling');
+  await until(()=>cdp.evaluate(`!document.querySelector(${q('.tm-nav-link.active')}).disabled`),'navigation ready after cancelling');
   await delay(300);
   await close(app);
   fs.writeFileSync(path.join(runDir,'person-picker-results.json'),JSON.stringify(results,null,2));

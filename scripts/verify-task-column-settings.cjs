@@ -10,7 +10,11 @@ const taskById=(snapshot,id)=>snapshot.data.tasks.find(task=>task.id===id);
 const text=(cdp,selector)=>cdp.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent`);
 const exists=(cdp,selector)=>cdp.evaluate(`!!document.querySelector(${JSON.stringify(selector)})`);
 const colWidth=(cdp,id)=>cdp.evaluate(`document.querySelector(${JSON.stringify(heading(id))}).getBoundingClientRect().width`);
-const setViewport=(cdp,width)=>cdp.send('Emulation.setDeviceMetricsOverride',{width,height:860,deviceScaleFactor:1,mobile:false});
+const setViewport=async(cdp,width)=>{
+  await cdp.send('Emulation.setDeviceMetricsOverride',{width,height:860,deviceScaleFactor:1,mobile:false});
+  await until(()=>cdp.evaluate(`innerWidth===${width}`),'viewport '+width);
+  await cdp.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+};
 const onTasks=cdp=>until(()=>exists(cdp,`${table} thead`),'task table ready');
 
 async function navigate(cdp,name) {
