@@ -80,6 +80,44 @@ pub fn lock_legacy(dir: &Path) -> Result<File, String> {
     Ok(file)
 }
 
+const LAST_DATA_DIR: &str = "last-installed-data-dir";
+
+// Diagnostic hint only. Never open a database using an unverified path.
+pub(crate) fn remember_install_dir(legacy: &Path, directory: &Path) {
+    let Some(path) = directory.to_str() else { return };
+    let hint = legacy.join(LAST_DATA_DIR);
+    if fs::read_to_string(&hint).as_deref().ok() == Some(path) {
+        return;
+    }
+    let save = || -> std::io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(legacy)?;
+        file.write_all(path.as_bytes())?;
+        file.persist(hint)?;
+        Ok(())
+    };
+    if save().is_err() {
+        tracing::warn!(event = "database_location_hint_unavailable");
+    }
+}
+
+fn missing_database(legacy: &Path, directory: &Path) -> String {
+    let previous = fs::read_to_string(legacy.join(LAST_DATA_DIR))
+        .ok()
+        .filter(|s| !s.chars().any(char::is_control))
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p != directory)
+        .map(|p| format!("\n上次成功打开的目录：{}", p.display()))
+        .unwrap_or_default();
+    format!(
+        "安装目录下的数据库已缺失，未创建空库。\n当前数据库：{}{previous}\n\n\
+         若更换过安装位置，请先检查原安装目录并备份整个 data 文件夹。\n\
+         如有本机生成的独立 .db 备份，请将备份副本放入以下文件夹（不存在时可新建），再重启以校验恢复：\n{}\n\
+         没有备份时请联系管理员。请勿删除迁移标记或覆盖原库。",
+        directory.join("teammanager.db").display(),
+        directory.join("backups").display()
+    )
+}
+
 pub fn prepare(legacy: &Path, install_data: &Path) -> Result<Preparation, String> {
     prepare_with_stage(legacy, install_data, |directory| {
         fs::create_dir_all(directory)?;
@@ -110,7 +148,7 @@ fn prepare_with_stage(
         return Err("安装目录已有数据库日志或备份，但缺少主库，请检查安装目录中的数据。".into());
     }
     if marker.as_deref() == Some("active") {
-        return Err("安装目录下的数据库已缺失，请恢复该目录中的数据库或备份。".into());
+        return Err(missing_database(legacy, install_data));
     }
     let source = legacy.join("teammanager.db");
     let source_exists = source.try_exists().map_err(|e| e.to_string())?;
@@ -246,6 +284,27 @@ mod tests {
 
     fn denied(_: &Path) -> std::io::Result<tempfile::TempDir> {
         Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    }
+
+    #[test]
+    fn missing_install_guides_recovery_without_adopting_another_database() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("legacy");
+        let old = root.path().join("old/data");
+        let new = root.path().join("new/data");
+        let _guard = lock_legacy(&legacy).unwrap();
+        record(&legacy).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("teammanager.db"), b"untouched").unwrap();
+        let initial = prepare(&legacy, &new).unwrap_err();
+        assert!(initial.contains(&new.join("backups").display().to_string()));
+        remember_install_dir(&legacy, &old);
+        let message = prepare(&legacy, &new).unwrap_err();
+        assert!(message.contains(&old.display().to_string()));
+        assert!(message.contains(&new.join("teammanager.db").display().to_string()));
+        assert!(installation_is_active(&legacy).unwrap());
+        assert!(!new.exists());
+        assert_eq!(fs::read(old.join("teammanager.db")).unwrap(), b"untouched");
     }
 
     #[test]
