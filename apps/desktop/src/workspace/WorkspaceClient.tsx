@@ -1,4 +1,4 @@
-import {editHistory,historyChanges,historyPayload,planEditRetry,remember as rememberEdit,advanceHistory,type EditStack} from './edit-recovery';
+import {editHistory,historyChanges,historyPayload,planEditRetry,submitWithRebase,remember as rememberEdit,advanceHistory,type EditStack} from './edit-recovery';
 import {cellEdit} from './cell-history';
 import {fields as cellNames} from './edit-recovery';
 import {CellConflicts} from './CellConflicts';
@@ -448,15 +448,23 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     const timer=window.setTimeout(()=>{setNotice("");},undo?9000:4000);
     return()=>window.clearTimeout(timer);
   },[notice,undo]);
-  const write=async(operation:()=>Promise<void|string>)=>{
+  const write=async(operation:()=>Promise<void|string>,onFailure?:(reason:string)=>void)=>{
     setBusy(true);
     setUpdateError("");
     try{const message=await operation();setNeedsRefresh(false);setNotice(message||'');setModal(null);return true;}
-    catch(error){const e=error as Error&{code?:string};if(modal?.kind==='update'){
-      setUpdateError(e.code==='conflict'?'数据已变化。请刷新记录，核对后再次保存。':e.message||'未能保存，请重试。');
+    catch(error){
+      const e=error as Error&{code?:string};
+      const conflict=e?.code==='conflict';
+      const message=conflict?'数据已变化，请核对最新记录后重试。':e?.message||'保存失败，请稍后再试。';
+      onFailure?.(message);
+      if(modal?.kind==='update'){
+        setUpdateError(message);
+        return false;
+      }
+      if(conflict)setNeedsRefresh(true);
+      setNotice(conflict?'数据版本已变化，输入已保留。请核对最新数据后再提交。':message);
       return false;
     }
-    if(e.code==="conflict"){setNeedsRefresh(true);setNotice("数据版本已变化，输入已保留。请核对最新数据后再提交。");}else setNotice(e.message||"保存失败，输入已保留");return false;}
     finally{setBusy(false);}
   };
   const runSharedMutation=async<T,>(command:()=>Promise<T>):Promise<T>=>{
@@ -489,9 +497,8 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
       if(original)base={...snapshot,data:original};
       else if(expectedRevision!==snapshot.revision||draft.column)throw Object.assign(new Error('字段配置已变化'),{code:'conflict'});
     }
-    let result:OfflineWorkspace;
-    const retry=async(latest:SharedData,peer:boolean,peerView?:OfflineWorkspace|null)=>{
-      const plan=base&&planEditRetry(base.data,latest.data,action,payload);
+    const rebase=async(latest:SharedData,peer:boolean,peerView?:OfflineWorkspace|null,
+      plan=base&&planEditRetry(base.data,latest.data,action,payload))=>{
       if(!plan)throw Object.assign(new Error('记录已改变'),{code:'conflict'});
       const choice=plan.conflicts.length?await resolveFields(plan.conflicts):{};
       if(choice==='cancel')throw Object.assign(new Error('未提交，输入已保留'),{code:'conflict'});
@@ -499,41 +506,39 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
       const resolved={...plan.payload,...(choice==='latest'?Object.fromEntries(plan.conflicts.map(c=>[c.key,c.current])):choice)};
       if(choice==='latest'&&plan.conflicts.some(c=>c.key==='executionNote'))delete resolved.executionMentionIds;
       if(plan.noop||planEditRetry(latest.data,latest.data,action,resolved)?.noop){
+        rejectedRevision.current=null;
         if(latest!==snapshot)receiveShared(latest,peer);
         return null;
       }
       base={...latest,viewer:snapshot.viewer};
       payload=resolved;
-      return applySharedAction(latest.revision,action,payload);
+      return latest.revision;
     };
-    const plan=draft&&base&&planEditRetry(base.data,snapshot.data,action,payload);
-    if(plan){
-      if(plan.noop)return;
-      if(plan.conflicts.length){
-        const changed=await retry(snapshot,!!offline?.peerSync);
-        if(changed)recordEdit(base,changed,action,payload);
-        return;
-      }
-      payload=plan.payload;
-      base=snapshot;
-      expectedRevision=snapshot.revision;
-    }else if(draft&&expectedRevision!==snapshot.revision)throw Object.assign(new Error('需要核对记录'),{code:'conflict'});
-    try{result=await applySharedAction(expectedRevision,action,payload);}
-    catch(error){
-      if(!isIpcError(error)||error.code!=='conflict'||!base||!groupStatus?.group_id||modal?.kind==='update')throw error;
-      const peerView=!isAdmin?await readWorkspaceSync():null;
-      const peer=!!peerView?.peerSync;
-      if(!isAdmin&&!peer&&(!adminConnected||peerView?.edits.length))throw error;
-      const latest=peer?peerView?.snapshot:(await getSharedWorkspace()).snapshot;
-      if(!latest||latest.revision===expectedRevision||(!peer&&latest.revision<expectedRevision))throw error;
-      const changed=await retry(latest,peer,peerView);
-      if(!changed)return;
-      result=changed;
+    const initialPlan=draft&&base&&planEditRetry(base.data,snapshot.data,action,payload);
+    if(initialPlan){
+      const revision=await rebase(snapshot,!!offline?.peerSync,null,initialPlan);
+      if(revision===null)return;
+      expectedRevision=revision;
+    }else if(draft&&expectedRevision!==snapshot.revision){
+      throw Object.assign(new Error('需要核对记录'),{code:'conflict'});
     }
+    const result=await submitWithRebase(expectedRevision,
+      revision=>applySharedAction(revision,action,payload),
+      async(error,rejected,attempted)=>{
+        if(!isIpcError(error)||!base||
+          !groupStatus?.group_id||modal?.kind==='update'||!payload.id)throw error;
+        const peerView=!isAdmin?await readWorkspaceSync():null;
+        const peer=!!peerView?.peerSync;
+        if(!isAdmin&&!peer&&(!adminConnected||peerView?.edits.length))throw error;
+        const latest=peer?peerView?.snapshot:(await getSharedWorkspace()).snapshot;
+        if(!latest||attempted.has(latest.revision)||(!peer&&latest.revision<rejected))throw error;
+        return rebase(latest,peer,peerView);
+      });
+    if(!result)return;
     recordEdit(base,result,action,payload);
     if(result.edits.length&&!result.peerSync)return '已保存在本机，连上管理员后自动提交';
   };
-  const act=(action:string,payload:Record<string,unknown>,expectedRevision=snapshot.revision)=>write(()=>commitEdit(action,payload,expectedRevision));
+  const act=(action:string,payload:Record<string,unknown>,expectedRevision=snapshot.revision,onFailure?:(reason:string)=>void)=>write(()=>commitEdit(action,payload,expectedRevision),onFailure);
   const dispatchOnline=dispatchReadable&&(isAdmin||!!sharedData?.peerOperations||adminConnected&&!offline?.edits.length);
   const dispatchData=useMemo(()=>dispatchReadable?withTaskProgress(snapshot.data):snapshot.data,[dispatchReadable,snapshot.data]);
   const dispatchPeople=useMemo(()=>eligibleDispatchPeople(snapshot.data,groupStatus?.devices.filter(device=>!device.revoked).map(device=>device.device_id)||[]),[snapshot.data,groupStatus]);

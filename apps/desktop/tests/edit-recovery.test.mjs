@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {planEditRetry,editHistory,historyPayload} from '../src/workspace/edit-recovery.ts';
+import {submitWithRebase,planEditRetry,editHistory,historyPayload} from '../src/workspace/edit-recovery.ts';
 
 const base={projects:[{id:'p',name:'原名',budget:15}]};
 const rename={id:'p',name:'改名',budget:15};
@@ -60,4 +60,49 @@ test('dispatch edits can be reversed but not after archival',()=>{
   assert.deepEqual(historyPayload(saved,entry,2,'team'),{...change,goal:'原文'});
   saved.dispatches[0].archivedAt='today';
   assert.equal(historyPayload(saved,entry,3,'team',true),null);
+});
+
+const rejected={code:'conflict',retryable:true};
+test('task edit preserves both successive remote changes while saving the local note',async()=>{
+  const row={id:'t',priority:'low',progress:0,executionNote:'待确认'};
+  let data={tasks:[row]},payload={...row,executionNote:'已确认'};
+  const sent=[];
+  const result=await submitWithRebase(1,async revision=>{
+    sent.push(revision);
+    if(revision<3)throw rejected;
+    return payload;
+  },async(_,revision)=>{
+    const fresh={tasks:[{...row,priority:'high',progress:revision===2?50:0}]};
+    const plan=planEditRetry(data,fresh,'save_task',payload);
+    assert.deepEqual(plan.conflicts,[]);
+    data=fresh;
+    payload=plan.payload;
+    return revision+1;
+  });
+  assert.deepEqual(sent,[1,2,3]);
+  assert.deepEqual(result,{...row,priority:'high',progress:50,executionNote:'已确认'});
+});
+test('retry stops at three rebases, on a repeated version or on ambiguous failures',async()=>{
+  for(const [error,next,limit] of [
+    [rejected,n=>n+1,4],[rejected,()=>1,1],
+    [{code:'workgroup_timeout',retryable:true},n=>n+1,1],
+    [{code:'conflict',retryable:false},n=>n+1,1],
+  ]){
+    let calls=0;
+    await assert.rejects(submitWithRebase(1,async()=>{calls++;throw error;},async(_,n)=>next(n)),e=>e===error);
+    assert.equal(calls,limit);
+  }
+});
+test('same-field task edit requires a choice and a matching value needs no second write',async()=>{
+  const row={id:'t',executionNote:'原文'},payload={...row,executionNote:'我的输入'};
+  const data={tasks:[row]};
+  const plan=planEditRetry(data,{tasks:[{...row,executionNote:'团队输入'}]},'save_task',payload);
+  assert.equal(plan.conflicts[0].key,'executionNote');
+  let writes=0;
+  const result=await submitWithRebase(1,async()=>{writes++;throw rejected;},async()=>{
+    assert.equal(planEditRetry(data,{tasks:[payload]},'save_task',payload).noop,true);
+    return null;
+  });
+  assert.equal(result,null);
+  assert.equal(writes,1);
 });

@@ -46,7 +46,7 @@ const isCustomCell=(field?:string|null):field is CustomCellField=>!!field&&field
 const CELL_LABELS: Record<BuiltinCellField, string> = { title: "任务名称", description: "任务说明", executionNote:"执行情况", ownerId: "负责人", collaboratorIds:"协作者", progress: "进度", dates: "日期", parentTaskId: "任务层级", riskLevel: "风险等级" };
 type Props = {
   snapshot: Snapshot; busy: boolean; search: string; setSearch: (value: string) => void;
-  filter: string; setFilter: (value: string) => void; act: (action: string, payload: Record<string, unknown>, expectedRevision?: number) => Promise<boolean>;
+  filter: string; setFilter: (value: string) => void; act: (action: string, payload: Record<string, unknown>, expectedRevision?: number, onFailure?: (reason:string)=>void) => Promise<boolean>;
   onEditingChange: (editing: boolean) => void; scopeProjectId?:string; focusTaskId?:string;
   settingsScope:string; canManageColumns:boolean; riskEditable:boolean; customEditable:boolean; columnRemoval:boolean;
   insertBeforeSupported?:boolean;
@@ -118,7 +118,8 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
   const [draft, setDraft] = useState<Draft | null>(()=>linkedDraft||initialCreate?blankDraft(snapshot.revision,scopeProjectId):null);
   const [cellField, setCellField] = useState<CellField | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveFailure, setSaveFailure] = useState('');
+  const saveFailed = !!saveFailure;
   const submittingRef = useRef(false);
   const cancelledRef = useRef(false);
   const originalDraftRef = useRef<Draft | null>(draft);
@@ -145,7 +146,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
       activeRiskColumn.current=key==='riskLevel';
       if(key==='progress')sliderDraftRef.current=next;
       cancelledRef.current=false;
-      setSaveFailed(false);
+      setSaveFailure('');
       display.switchView('table');
       setShowDeleted(false);
       setDraft(next);
@@ -320,7 +321,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
     cancelledRef.current=false;
     originalDraftRef.current=structuredClone(next);
     persisted.start(next,null);
-    setSaveFailed(false);
+    setSaveFailure('');
     setDraft(next);
   };
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft(current => current ? { ...current, [key]: value } : current);
@@ -333,7 +334,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
     const next = { ...blankDraft(snapshot.revision), id: task.id, projectId: task.projectId, parentTaskId: task.parentTaskId || "", title: task.title, description: task.description, executionNote:task.executionNote||"", executionMentionIds:task.executionMentions?.map(entry=>entry.personId)||[], ownerId: task.ownerId, collaboratorIds: [...task.collaboratorIds], status: task.status, priority: task.priority, riskLevel:task.riskLevel??null, customFields:task.customFields||{}, startDate: task.startDate, dueDate: task.dueDate, progress: task.progress, dependencyIds: [...task.dependencyIds], milestone: task.milestone };
     if(field==="executionNote")next.executionNote=includeExistingMentions(next.executionNote,next.executionMentionIds,people);
     cancelledRef.current = false; originalDraftRef.current = structuredClone(next);
-    setSaveFailed(false);
+    setSaveFailure('');
     const edited = parentOverride === undefined ? next : { ...next, parentTaskId: parentOverride };
     activeCustomColumn.current=isCustomCell(field)?customById.get(field):undefined;
     activeRiskColumn.current=field==='riskLevel';
@@ -346,22 +347,24 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
     if (!value || !value.title.trim() || !value.projectId || submittingRef.current || cancelledRef.current) return;
     if (JSON.stringify(value) === JSON.stringify(originalDraftRef.current)) {cancel();return;}
     const target=value.id?rawTasks.find(task=>task.id===value.id):undefined;
-    if(value.id&&(!target||target.archived||target.deletedAt||!projectEditable(target))){setSaveFailed(true);return;}
+    if(value.id&&(!target||target.archived||target.deletedAt||!projectEditable(target))){setSaveFailure('任务已移除、归档或不可编辑，请复制输入后核对任务。');return;}
     const writesRisk=field==='riskLevel'||(!value.id&&value.riskLevel!==null);
     const customCell=isCustomCell(field);
     const editingCustom=customCell?currentCustomColumns.find(column=>`custom:${column.id}`===field):undefined;
     const newCustom=!value.id&&Object.values(value.customFields).some(value=>value!==null);
     if((writesRisk&&!canEditRisk)||(newCustom&&!customEditable)||(customCell&&(!customEditable||!editingCustom||editingCustom.config.kind!==activeCustomColumn.current?.config.kind))){
-      setSaveFailed(true);
+      setSaveFailure('字段配置或编辑权限已变化，请复制输入后刷新。');
       return;
     }
     persisted.track(value,field);
-    setSaveFailed(false);
+    setSaveFailure('');
     await runDraftSave(submittingRef,setSaving,async()=>{
       const { revision, ...payload } = value;
       const insertionAnchor = tasks.find(t => t.id === payload.insertAfterTaskId);
+      let failure='保存失败，请核对后重试。';
+      const onFailure=(message:string)=>{failure=message;};
       const ok = editingCustom&&payload.id
-        ? await act('set_task_field',{id:payload.id,columnId:editingCustom.id,value:payload.customFields[editingCustom.id]??null},revision)
+        ? await act('set_task_field',{id:payload.id,columnId:editingCustom.id,value:payload.customFields[editingCustom.id]??null},revision,onFailure)
         : await act(newCustom?'save_task_with_fields':'save_task', {
         ...(payload.id ? { id: payload.id } : {}), projectId: payload.projectId, parentTaskId: payload.parentTaskId || "",
         ...(!payload.id && insertionAnchor?.projectId === payload.projectId && (insertionAnchor.parentTaskId || "") === payload.parentTaskId ? { afterTaskId: payload.insertAfterTaskId } : {}),
@@ -372,7 +375,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
         progress: payload.progress, dependencyIds: payload.dependencyIds, milestone: payload.milestone,
         ...(writesRisk ? {riskLevel:payload.riskLevel} : {}),
         ...(newCustom ? {customFields:payload.customFields} : {}),
-      }, revision);
+      }, revision,onFailure);
       if (ok) {
         if(revealAncestors)setCollapsed(current => {
           const next = new Set(current), seen = new Set<string>();
@@ -381,7 +384,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
           return next;
         });
         persisted.finish();dismiss(false);linkedDraft?.onSaved();
-      } else setSaveFailed(true);
+      } else setSaveFailure('输入已保留。'+failure);
     });
   };
   const remove = async (task: TrackedTask) => {
@@ -416,7 +419,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
     const current=pending||startCellEdit(task,"progress");
     if(!current)return;
     const next=withProgress(originalDraftRef.current||current,progress);
-    sliderDraftRef.current=next;persisted.track(next,'progress');setSaveFailed(false);setDraft(next);
+    sliderDraftRef.current=next;persisted.track(next,'progress');setSaveFailure('');setDraft(next);
   };
 
   const scheduleEditorSave = (form:HTMLFormElement,contains:(node:Node|null)=>boolean,nextTarget:Node|null)=>
@@ -460,7 +463,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
         {cellField === "dates" && <DateRangeInput label="选择任务起止日期" startDate={draft.startDate} dueDate={draft.dueDate} onChange={range => setDraft(current => current ? {...current,...range} : current)} autoOpen/>}
       </fieldset>
       {(columnChanged||remoteDraftChange(editBase,liveEditRecord,cellField))&&<small role="status">团队已更新此字段，当前输入已保留</small>}
-      <TableSaveStatus saving={saving || busy} failed={saveFailed}/>
+      <TableSaveStatus saving={saving || busy} failed={saveFailed} message={saveFailure}/>
     </form>;
   };
   const editableCell = (task: TrackedTask, field: CellField, content: ReactNode) => {
@@ -479,7 +482,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
 
   const renderEditor = () => {
     if (!draft || draft.id) return null;
-    return <TaskDraftRow columns={columns} available={available} resolveRelation={resolveRelation} customEditable={customEditable} riskEditable={canEditRisk} today={today} draft={draft} projects={projects} people={people} tasks={tasks} busy={busy || saving} failed={saveFailed} rowRef={rowEditorRef} detailsRef={rowDetailsRef} formRef={rowFormRef} onBlur={rowEditorBlur} onKeyDown={editorKeyDown} onSubmit={event => { event.preventDefault(); if (!busy && !saving) void save(); }} onPatch={patch => setDraft(current => current ? { ...current, ...patch } : current)} onProjectChange={changeProject} onProgressChange={changeProgress} isParentAllowed={projectEditable}/>;
+    return <TaskDraftRow columns={columns} available={available} resolveRelation={resolveRelation} customEditable={customEditable} riskEditable={canEditRisk} today={today} draft={draft} projects={projects} people={people} tasks={tasks} busy={busy || saving} failed={saveFailed} failure={saveFailure} rowRef={rowEditorRef} detailsRef={rowDetailsRef} formRef={rowFormRef} onBlur={rowEditorBlur} onKeyDown={editorKeyDown} onSubmit={event => { event.preventDefault(); if (!busy && !saving) void save(); }} onPatch={patch => setDraft(current => current ? { ...current, ...patch } : current)} onProjectChange={changeProject} onProgressChange={changeProgress} isParentAllowed={projectEditable}/>;
   };
   const renderTask = (layoutTask: TrackedTask): ReactNode => {
     const task=layoutTask.id===editBase?.id?(liveEditRecord??layoutTask):layoutTask;
@@ -505,7 +508,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
       onChange={value=>previewProgress(task,value)} onChangeComplete={()=>{
         if(sliderDraftRef.current?.id===task.id)void save(sliderDraftRef.current,false,'progress');
       }}/><span className="pt-progress-value">{progress}%</span>
-      {adjusting&&saveFailed&&<small className="pt-progress-error" role="status">保存未成功，输入已保留</small>}
+      {adjusting&&saveFailed&&<small className="pt-progress-error" role="status">{saveFailure}</small>}
     </div>:<div className="tt-auto-progress" aria-label={`${automatic?"自动进度":"任务进度"}：${task.title}`} title={automatic?"按直属子项逐级平均；已归档计入，删除或取消项不计入":undefined}><span className="tt-progress"><span style={{width:`${progress}%`}}/></span><small>{progress}%{automatic?" · 自动":""}</small></div>;
     const cells:Record<BuiltinTaskColumnId,ReactNode> = {
       title:<td>
@@ -579,7 +582,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
   if(linkedDraft)return <>
     {draft&&draft.revision!==snapshot.revision&&<div className="tm-warning" role="status">工作台版本已更新，任务输入已保留。
       <button type="button" className="tm-button" disabled={busy||saving||!linkedDraft.canRebase} onPointerDown={event=>event.preventDefault()}
-        onClick={()=>{setDraft(current=>current?{...current,revision:snapshot.revision}:current);setSaveFailed(false);}}>核对并使用当前版本</button>
+        onClick={()=>{setDraft(current=>current?{...current,revision:snapshot.revision}:current);setSaveFailure('');}}>核对并使用当前版本</button>
     </div>}
     <div className="tm-tablewrap tt-tablewrap">
       <table className="tm-table tt-table task-tracking-table" aria-label="新建关联任务">

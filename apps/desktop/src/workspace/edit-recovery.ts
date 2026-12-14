@@ -187,3 +187,24 @@ export function historyPayload(data:Workspace,entry:EditHistory,revision:number,
   }
   return result;
 }
+
+// Only retry rejected writes. A timeout may mean the write already succeeded.
+export async function submitWithRebase<T>(
+  revision:number,
+  submit:(revision:number)=>Promise<T>,
+  rebase:(error:unknown,revision:number,attempted:ReadonlySet<number>)=>Promise<number|null>,
+):Promise<T|null>{
+  const attempted=new Set<number>();
+  for(;;){
+    attempted.add(revision);
+    try{return await submit(revision);}
+    catch(error){
+      const failure=error as {code?:string;retryable?:boolean}|null;
+      if(failure?.code!=='conflict'||failure.retryable!==true||attempted.size>=4)throw error;
+      const next=await rebase(error,revision,attempted);
+      if(next===null)return null;
+      if(attempted.has(next))throw error;
+      revision=next;
+    }
+  }
+}
