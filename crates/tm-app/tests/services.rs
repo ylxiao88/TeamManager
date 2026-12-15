@@ -464,6 +464,40 @@ fn project_rename_updates_row_and_rejects_empty_name() {
 }
 
 #[test]
+fn deleted_project_cannot_be_renamed_or_described() {
+    let (store, device, _) = app(1_000);
+    let repo = SqliteRepo::new(&store);
+    let clock = FixedClock(1_000);
+    let svc = ProjectService::new(
+        &repo,
+        &repo,
+        &store,
+        DeviceId::parse(&device).unwrap(),
+        &clock,
+    );
+
+    let p = svc.create("项目".into(), None).unwrap();
+    svc.delete(p.id).unwrap();
+    assert_eq!(
+        svc.rename(p.id, "改名".into()).unwrap_err(),
+        DomainError::NotFound(p.id.to_string()),
+        "已删除项目不可改名"
+    );
+    assert_eq!(
+        svc.set_description(p.id, Some("说明".into())).unwrap_err(),
+        DomainError::NotFound(p.id.to_string()),
+        "已删除项目不可修改说明"
+    );
+    use tm_core::repo::ProjectRepository;
+    assert!(repo.get(p.id).unwrap().unwrap().is_deleted());
+    assert_eq!(
+        OpLog::new(&store).since(0).unwrap().len(),
+        2,
+        "只有创建与删除两条操作日志，不得为已删项目补写更新"
+    );
+}
+
+#[test]
 fn task_rename_updates_row_and_rejects_empty_title() {
     let (store, device, _) = app(1_000);
     let repo = SqliteRepo::new(&store);

@@ -147,7 +147,17 @@ pub fn import(
     if dry_run {
         return Ok(report);
     }
-    if added == 0 {
+    let has_new_activities = {
+        let current = store.workspace_read()?;
+        source.activities.iter().any(|activity| {
+            !current
+                .document
+                .activities
+                .iter()
+                .any(|existing| existing["id"] == activity["id"])
+        })
+    };
+    if added == 0 && !has_new_activities {
         return Ok(report);
     }
     let backup = tm_storage::backup::backup(store, &backup_dir.join("workspace-import"))?;
