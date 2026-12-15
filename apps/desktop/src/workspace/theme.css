@@ -1,0 +1,270 @@
+/*
+ * 全局主题令牌：明亮（默认）/ 暗黑 / 护眼。
+ * 通过 <html data-theme="..."> 切换，所有颜色只引用令牌，不再散落硬编码。
+ * 护眼模式采用暖色低蓝光配色，降低长时间阅读的刺眼感。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 画布与表面 */
+  --canvas: #f5f7fb;
+  --canvas-2: #f7f9fc;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --surface-3: #f6f8fc;
+  --surface-4: #fafbfc;
+  --surface-neutral: #f5f7f4;
+  --surface-hover: #f5f8ff;
+  --surface-brand: #f5f9ff;
+  --surface-green: #e9f5ee;
+  --surface-red: #fff3f0;
+  --surface-amber: #fff3d9;
+
+  /* 品牌蓝与蓝色阶 */
+  --brand: #3478f6;
+  --brand-2: #2463d4;
+  --brand-3: #2861c8;
+  --brand-4: #2e63dc;
+  --brand-5: #498bff;
+  --brand-6: #6b97e9;
+  --brand-7: #486bd6;
+  --brand-soft: #8ab4ff;
+  --brand-ink: #285387;
+  --brand-ink-2: #24374f;
+  --brand-tint: #eaf1ff;
+  --brand-tint-2: #eaf2ff;
+  --brand-tint-3: #edf4ff;
+  --brand-tint-4: #eef4ff;
+  --brand-tint-5: #edf3ff;
+  --brand-tint-6: #e9f1ff;
+  --brand-tint-7: #e5efff;
+  --brand-tint-8: #f0f5ff;
+  --brand-tint-9: #f0f6ff;
+  --brand-line: #d6e4ff;
+  --brand-line-2: #dce7f7;
+  --brand-line-3: #c4d5ee;
+
+  /* 文本 */
+  --ink: #1d2939;
+  --ink-strong: #182230;
+  --ink-soft: #344054;
+  --muted: #526074;
+  --muted-2: #667085;
+  --faint: #98a2b3;
+  --on-brand: #ffffff;
+  --text: #172433;
+
+  /* 边框 */
+  --line: #e9edf3;
+  --line-2: #eef1f5;
+  --line-3: #edf0f5;
+  --line-4: #e4e7ec;
+  --line-5: #e0e6ed;
+  --line-6: #e6ecf4;
+  --line-7: #e5eaf1;
+  --line-strong: #a9bdd9;
+
+  /* 状态色（旧规则沿用 --green 表示品牌蓝，状态绿用 --green-status） */
+  --green: #3478f6;
+  --green-2: #2463d4;
+  --mint: #eaf1ff;
+  --green-status: #237a49;
+  --green-2-status: #477254;
+  --green-line: #d7eadf;
+  --green-soft: #b5d3bc;
+  --amber: #a66a27;
+  --amber-line: #f5dfb4;
+  --amber-soft: #e5c697;
+  --red: #a5322b;
+  --red-line: #f4ded8;
+  --red-soft: #f0c6c3;
+  --violet: #644a86;
+  --violet-bg: #f1ecfc;
+  --pink: #814763;
+  --pink-bg: #f6eaf0;
+
+  /* 表格专用 */
+  --table-blue: #2861c8;
+  --table-green: #237555;
+  --table-amber: #864d0a;
+  --table-red: #a5322b;
+  --table-neutral: #53647b;
+  --table-branch: #a9bdd9;
+  --table-focus: #3478f6;
+
+  background: var(--canvas);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #0f141b;
+  --canvas-2: #161d27;
+  --surface: #1a2230;
+  --surface-2: #202936;
+  --surface-3: #26303f;
+  --surface-4: #1e2632;
+  --surface-neutral: #232b33;
+  --surface-hover: #232d3c;
+  --surface-brand: #1b2a44;
+  --surface-green: #17322a;
+  --surface-red: #3a2320;
+  --surface-amber: #3a2d1a;
+
+  --brand: #5b9dff;
+  --brand-2: #7fb2ff;
+  --brand-3: #6ea8ff;
+  --brand-4: #4f8cff;
+  --brand-5: #79a8ff;
+  --brand-6: #9ec2ff;
+  --brand-7: #8ab6ff;
+  --brand-soft: #9ec2ff;
+  --brand-ink: #b9d2ff;
+  --brand-ink-2: #d5e2ff;
+  --brand-tint: #1d2a44;
+  --brand-tint-2: #1e2c46;
+  --brand-tint-3: #202f4a;
+  --brand-tint-4: #22314c;
+  --brand-tint-5: #1f2e48;
+  --brand-tint-6: #1e2c45;
+  --brand-tint-7: #1c2a42;
+  --brand-tint-8: #1b2940;
+  --brand-tint-9: #1c2a42;
+  --brand-line: #2c3d5c;
+  --brand-line-2: #2a3a58;
+  --brand-line-3: #2a3a58;
+
+  --ink: #e6ebf2;
+  --ink-strong: #f2f5f9;
+  --ink-soft: #c3ccd9;
+  --muted: #9aa7b8;
+  --muted-2: #8794a6;
+  --faint: #6b7889;
+  --on-brand: #ffffff;
+  --text: #e6ebf2;
+
+  --line: #2a3442;
+  --line-2: #26303d;
+  --line-3: #242e3a;
+  --line-4: #2d3745;
+  --line-5: #333e4d;
+  --line-6: #2a3442;
+  --line-7: #2a3442;
+  --line-strong: #3d4a5c;
+
+  --green: #5b9dff;
+  --green-2: #7fb2ff;
+  --mint: #1d2a44;
+  --green-status: #4cc38a;
+  --green-2-status: #7fd3ac;
+  --green-line: #2f5c48;
+  --green-soft: #356b52;
+  --amber: #e0b06a;
+  --amber-line: #6b5426;
+  --amber-soft: #f0d3a0;
+  --red: #ff8a7a;
+  --red-line: #6b3a33;
+  --red-soft: #e0a09a;
+  --violet: #c3a3e0;
+  --violet-bg: #2e2440;
+  --pink: #e0a3bd;
+  --pink-bg: #3a2333;
+
+  --table-blue: #6ea8ff;
+  --table-green: #4cc38a;
+  --table-amber: #e0b06a;
+  --table-red: #ff8a7a;
+  --table-neutral: #9aa7b8;
+  --table-branch: #3d4a5c;
+  --table-focus: #5b9dff;
+}
+
+:root[data-theme="eye"] {
+  color-scheme: light;
+
+  --canvas: #f6f1e7;
+  --canvas-2: #faf6ec;
+  --surface: #fdfaf3;
+  --surface-2: #f5efe2;
+  --surface-3: #f1eada;
+  --surface-4: #f8f4ea;
+  --surface-neutral: #f3eee1;
+  --surface-hover: #f6efdf;
+  --surface-brand: #f0ead9;
+  --surface-green: #e9f0e0;
+  --surface-red: #f7e9dd;
+  --surface-amber: #f6ecd4;
+
+  --brand: #4a7ba6;
+  --brand-2: #3d6b93;
+  --brand-3: #4a7ba6;
+  --brand-4: #3d6b93;
+  --brand-5: #5d8bb3;
+  --brand-6: #7fa6c6;
+  --brand-7: #4a7ba6;
+  --brand-soft: #a9c4d8;
+  --brand-ink: #3d6b93;
+  --brand-ink-2: #33455a;
+  --brand-tint: #ece5d2;
+  --brand-tint-2: #efe8d6;
+  --brand-tint-3: #ece5d2;
+  --brand-tint-4: #efe8d6;
+  --brand-tint-5: #ece5d2;
+  --brand-tint-6: #efe8d6;
+  --brand-tint-7: #ece5d2;
+  --brand-tint-8: #f0ead9;
+  --brand-tint-9: #f0ead9;
+  --brand-line: #d8cfb4;
+  --brand-line-2: #ddd5bd;
+  --brand-line-3: #d8cfb4;
+
+  --ink: #332d24;
+  --ink-strong: #241f18;
+  --ink-soft: #4a4234;
+  --muted: #6b6152;
+  --muted-2: #7d7260;
+  --faint: #9a8f7c;
+  --on-brand: #ffffff;
+  --text: #332d24;
+
+  --line: #e4dcc8;
+  --line-2: #eae3d0;
+  --line-3: #ece5d3;
+  --line-4: #ddd5c0;
+  --line-5: #d5cdb6;
+  --line-6: #e2dac6;
+  --line-7: #e0d8c4;
+  --line-strong: #c3b894;
+
+  --green: #4a7ba6;
+  --green-2: #3d6b93;
+  --mint: #ece5d2;
+  --green-status: #4b8a63;
+  --green-2-status: #6b9d7f;
+  --green-line: #cfdcc9;
+  --green-soft: #b9c9a8;
+  --amber: #a97a3a;
+  --amber-line: #e6d3a8;
+  --amber-soft: #d9bd85;
+  --red: #b05a4d;
+  --red-line: #e3c3ba;
+  --red-soft: #d9a49a;
+  --violet: #7d5f9e;
+  --violet-bg: #efe7f5;
+  --pink: #a96a85;
+  --pink-bg: #f5e6ee;
+
+  --table-blue: #4a7ba6;
+  --table-green: #4b8a63;
+  --table-amber: #a97a3a;
+  --table-red: #b05a4d;
+  --table-neutral: #6b6152;
+  --table-branch: #c3b894;
+  --table-focus: #4a7ba6;
+}
+
+/* 基础元素跟随主题，避免浏览器默认控件（滚动条、表单）停留在亮色。 */
+html { background: var(--canvas); }
+body { background: var(--canvas); color: var(--ink); }
+::selection { background: var(--brand-tint); color: var(--ink-strong); }

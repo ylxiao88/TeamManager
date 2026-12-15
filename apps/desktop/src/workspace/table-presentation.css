@@ -132,11 +132,11 @@
   box-sizing: border-box;
   margin: 0;
   padding: 12px 14px;
-  border: 1px solid #dbe3ef;
+  border: 1px solid var(--line, #dbe3ef);
   border-radius: 10px;
-  background: #fff;
-  color: #21334b;
-  box-shadow: 0 8px 26px #172c5530;
+  background: var(--surface, #fff);
+  color: var(--brand-ink-2, #21334b);
+  box-shadow: 0 8px 26px var(--sh-172c5530, #172c5530);
   overflow: auto;
 }
 

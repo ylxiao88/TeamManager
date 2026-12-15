@@ -15,6 +15,7 @@ import UserAvatar from "./UserAvatar";
 import PersonalOverview from "./PersonalOverview";
 import WorkReminders from './WorkReminders';
 import {buildWorkReminders} from './work-reminders';
+import ThemeToggle from './ThemeToggle';
 import {teamTaskDeadlines,todayInShanghai} from "./task-deadline";
 import {useDeadlineToday} from "./TaskDeadline";
 import {WorkspaceFieldRuntime} from './TableFieldSource';
@@ -879,6 +880,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
         <button type="button" className="tm-iconbtn tm-collapse-nav" aria-expanded={!compact} aria-label={compact?"展开导航":"收起导航"} title={compact?"展开导航":"收起导航"} onClick={toggleNav}>{compact?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}</button><div className="tm-actions">
           <button type="button" className="tm-iconbtn" aria-label="撤销" title={'撤销'+(undo?.title??'')+' Ctrl+Z'} disabled={!undoAvailable||!undo} onClick={()=>void applyUndo()}><Undo2 size={16}/></button>
           <button type="button" className="tm-iconbtn" aria-label="重做" title={'重做'+(redo?.title??'')+' Ctrl+Y / Ctrl+Shift+Z'} disabled={!undoAvailable||!redo} onClick={()=>void applyUndo(true)}><Redo2 size={16}/></button>
+          <ThemeToggle/>
           <button type="button" className="tm-iconbtn" title="全局定位 Ctrl+K" aria-label="全局定位" onMouseDown={event=>event.preventDefault()} onClick={showLocator}><Search size={16}/></button><button type="button" className="tm-button ghost tm-sync-button" data-sync-tone={syncStatus.tone} aria-label="数据同步" title={syncStatus.detail} disabled={!canOpenCollaboration} onClick={()=>setCollaborationPanel('offline')}><RefreshCw size={15} aria-hidden/><span aria-live="polite">{saveLabel}</span></button>{groupStatus?.configured&&<button className="tm-iconbtn" title="软件更新" aria-label="软件更新" onClick={()=>setUpdateOpen(true)} disabled={busy||tableDraftActive||!!modal}><Download size={16}/></button>}{groupStatus?.configured&&<button className="tm-iconbtn" title="组内留言" aria-label="组内留言" disabled={!canOpenCollaboration} onClick={()=>setCollaborationPanel('messages')}><MessageSquare size={16}/></button>}{localPerson&&<button className="tm-iconbtn tm-notification" title="提醒" aria-label={`提醒，${unread} 条未读提及，${deadlines.overdue.length} 项逾期，${deadlines.soon.length} 项临期，${reminders.groups.accept.length} 项待承接，${reminders.groups.review.length} 项待确认`} disabled={!canOpenCollaboration} onClick={openReminders}><Bell size={16}/>{reminderCount>0&&<small>{reminderCount>99?"99+":reminderCount}</small>}</button>}</div></header>
       {installing&&<div className="tm-warning" role="status">正在准备安装，请稍候。</div>}
       <div ref={contentRef} className="tm-content" inert={installing} {...tableEditingEvents}>

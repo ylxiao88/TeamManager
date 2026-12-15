@@ -3,19 +3,19 @@
 .tm-shell .tm-sidebar { padding-block:12px; }
 .tm-sidebar .tm-brand { padding-block:4px 12px; }
 .tm-sidebar .tm-nav { gap:2px; }
-.tm-sidebar .tm-navlabel { margin:9px 0 1px; padding:0 12px; color:#69778d; font-size:11px; line-height:18px; }
+.tm-sidebar .tm-navlabel { margin:9px 0 1px; padding:0 12px; color:var(--brand-ink-2, #69778d); font-size:11px; line-height:18px; }
 .tm-sidebar .tm-nav .tm-nav-link { min-height:34px; padding-block:7px; }
 .tm-shell .tm-content { padding-block:20px 24px; }
 .tm-shell .tm-content .tm-pagehead { margin-bottom:16px; }
 .tm-shell .tm-section { padding:16px 18px; }
 .tm-shell .tm-overview-link { padding:14px 16px; }
 .tm-shell .tm-sidebar .tm-profile { padding-block:12px 4px; }
-.tm-shell :is(.tm-nav-link,.tm-button,.tm-iconbtn):focus-visible { outline:2px solid #3268d4; outline-offset:2px; }
+.tm-shell :is(.tm-nav-link,.tm-button,.tm-iconbtn):focus-visible { outline:2px solid var(--brand-3, #3268d4); outline-offset:2px; }
 @media(min-width:701px) {
   .tm-compact .tm-sidebar { width:68px; padding-inline:8px; }
   .tm-compact .tm-main { margin-inline-start:68px; }
   .tm-compact .tm-sidebar :is(.tm-brand-name,.tm-brand-edit svg,.tm-nav-name,.navcount,.tm-avatar-person,.tm-nav-handle) { display:none; }
-  .tm-compact .tm-sidebar .tm-navlabel { font-size:0; border-top:1px solid #e6ebf3; height:1px; margin:7px 5px; }
+  .tm-compact .tm-sidebar .tm-navlabel { font-size:0; border-top:1px solid var(--canvas-2, #e6ebf3); height:1px; margin:7px 5px; }
   .tm-compact .tm-sidebar .tm-navlabel:first-child { display:none; }
   .tm-compact .tm-sidebar :is(.tm-brand,.tm-nav-link,.tm-profile) { justify-content:center; padding-inline:0; width:100%; }
   .tm-compact .tm-sidebar .tm-nav-link { min-height:40px; }
@@ -31,4 +31,4 @@
 .tm-shell .tm-listitem > span:has(.tm-primarytext) { min-width:0; overflow-wrap:anywhere; }
 .tm-shell .dispatch-overview .tt-empty { padding-block:12px; }
 .tm-edit-conflicts { overflow-wrap:anywhere; max-height:52vh; overflow:auto; }
-.tm-edit-conflicts section { margin:10px 0; padding:10px 12px; background:#f5f7fb; border-radius:8px; white-space:pre-wrap; }
+.tm-edit-conflicts section { margin:10px 0; padding:10px 12px; background:var(--canvas, #f5f7fb); border-radius:8px; white-space:pre-wrap; }

@@ -1,18 +1,18 @@
 .tm-sync-queue{display:grid;gap:10px;margin-top:18px}
 .tm-sync-queue h3{margin:0;font-size:15px}
 .tm-sync-edits{display:grid;gap:8px;list-style:none;margin:0;padding:0;max-height:min(42vh,380px);overflow:auto}
-.tm-sync-edit{min-width:0;padding:11px 13px;border:1px solid #e1e9f3;border-radius:9px;background:#f8faff;overflow-wrap:anywhere}
-.tm-sync-edit[data-sync-conflict]{border-color:#eed8a9;background:#fffaf1}
+.tm-sync-edit{min-width:0;padding:11px 13px;border:1px solid var(--canvas-2, #e1e9f3);border-radius:9px;background:var(--surface-hover, #f8faff);overflow-wrap:anywhere}
+.tm-sync-edit[data-sync-conflict]{border-color:var(--amber-line, #eed8a9);background:var(--surface-amber, #fffaf1)}
 .tm-sync-edit header{display:flex;justify-content:space-between;align-items:start;gap:8px}
-.tm-sync-issue{margin:5px 0 0;font-size:12px;color:#745325}
+.tm-sync-issue{margin:5px 0 0;font-size:12px;color:var(--amber, #745325)}
 .tm-sync-edit-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
 .tm-sync-comparison{width:100%;margin-top:8px;border-collapse:collapse;table-layout:fixed;font-size:12px}
-.tm-sync-comparison :is(th,td){padding:5px 6px;border-bottom:1px solid #e9e4d9;text-align:start;vertical-align:top;white-space:pre-wrap}
-.tm-sync-comparison th:first-child{width:24%;color:#526074}
+.tm-sync-comparison :is(th,td){padding:5px 6px;border-bottom:1px solid var(--line-2, #e9e4d9);text-align:start;vertical-align:top;white-space:pre-wrap}
+.tm-sync-comparison th:first-child{width:24%;color:var(--muted, #526074)}
 .tm-sync-raw{margin-top:12px}
-.tm-sync-raw summary{width:fit-content;margin-bottom:5px;color:#526074;cursor:pointer}
+.tm-sync-raw summary{width:fit-content;margin-bottom:5px;color:var(--muted, #526074);cursor:pointer}
 .tm-sync-edit-actions + .ant-input{margin-top:8px}
-.tm-sync-button[data-sync-tone="positive"] svg{color:#16803c}
-.tm-sync-button[data-sync-tone="pending"] svg{color:#975600}
-.tm-sync-button[data-sync-tone="warning"] svg{color:#b42318}
+.tm-sync-button[data-sync-tone="positive"] svg{color:var(--green-status, #16803c)}
+.tm-sync-button[data-sync-tone="pending"] svg{color:var(--amber, #975600)}
+.tm-sync-button[data-sync-tone="warning"] svg{color:var(--red, #b42318)}
 .tm-sync-queue>button{justify-self:start}
