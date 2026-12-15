@@ -325,7 +325,7 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
       </div>}
     </Modal>
     <NetworkErrorAlert type="error" title="无法读取工作组状态" detail={loadError} action={<Button size="small" onClick={() => void reload()}>重试</Button>}/>
-    {!status && !loadError && <Alert type="info" showIcon message="正在读取连接状态…" />}
+    {!status && !loadError && <Alert type="info" showIcon title="正在读取连接状态…" />}
     <NetworkErrorAlert title="最近一次连接错误" detail={status?.last_error}/>
     <Card className="surface-card" title={status?.configured ? status.name : "工作组连接状态"} extra={status?.configured ? <Tag color={status.role === "admin" ? "blue" : "default"}>{status.role === "admin" ? "管理员" : "成员"}</Tag> : undefined}>
       <div className="diagnostic-stages">

@@ -27,10 +27,11 @@ const fromPerson=(p:Person,revision:number):PersonDraft=>({id:p.id,name:p.name,r
 
 export default function PeopleTable({snapshot,busy,search,setSearch,filter,setFilter,act,onEditingChange,scopeProjectId,readOnly=false,toolbarAction,beforeRows,devices,localMemberId,onOpenHistory}:Props){
   const shared=!!snapshot.viewer.shared;
-  const hiddenField=(key?:Field)=>shared&&(key==='email'||key==='accountEmail');
+  // 邮箱与账号关联是本机人员的可编辑字段，不再因共享工作区而隐藏。
+  const hiddenField=(_key?:Field)=>false;
   const {people:allPeople,projects,tasks}=snapshot.data;
   const showDevices=shared&&!scopeProjectId&&devices!==undefined;
-  const unavailable=[...(shared?['email','account']:[]),...(showDevices?[]:['devices'])];
+  const unavailable=showDevices?[]:['devices'];
   const linkedDevices=useMemo(()=>workgroupDevicesByPerson(snapshot.data,devices||[]),[snapshot.data,devices]);
   const [devicePerson,setDevicePerson]=useState<string|null>(null);
   const selectedPerson=showDevices&&devicePerson?allPeople.find(person=>person.id===devicePerson):undefined;
@@ -114,7 +115,7 @@ export default function PeopleTable({snapshot,busy,search,setSearch,filter,setFi
   };
   const newRow=()=>draft&&!draft.id?<PeopleDraftRow draft={draft} viewer={snapshot.viewer} busy={busy||saving} failed={failed} rowRef={rowRef} formRef={formRef} onBlur={rowBlur} onKeyDown={keyDown} onSubmit={e=>{e.preventDefault();if(!busy&&!saving)void save();}} onPatch={patch}/>:null;
   const menuPerson=menu?people.find(p=>p.id===menu.id):undefined;
-  const searchBox=<div className="tm-search"><Search size={15}/><TaskTextInput searchTasks className="tm-input" placeholder={shared?"搜索姓名、岗位或部门":"搜索姓名、岗位、部门或账号"} value={search} disabled={editing||busy||readOnly} onValueChange={value=>setSearch(value)}/></div>;
+  const searchBox=<div className="tm-search"><Search size={15}/><TaskTextInput searchTasks className="tm-input" placeholder="搜索姓名、岗位、部门或账号" value={search} disabled={editing||busy||readOnly} onValueChange={value=>setSearch(value)}/></div>;
   const toolbar=<div className="tt-toolbar"><div className="tm-filterbar"><select className="tm-select" style={{width:140}} aria-label="人员状态筛选" value={filter} disabled={editing||busy||readOnly} onChange={e=>{
     const next=e.target.value;
     if(next==='deleted'&&onOpenHistory)onOpenHistory('person');

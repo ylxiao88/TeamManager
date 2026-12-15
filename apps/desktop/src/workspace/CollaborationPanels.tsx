@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Input,List,Modal,Space,Typography} from 'antd';
+import {Alert,Button,Input,Modal,Space,Typography} from 'antd';
 import {listGroupMessages,postGroupMessage,type GroupMessage} from '../api/groupContent';
 import type {TeamProfile} from './model';
 import {TaskReferenceText,TaskTextArea} from './TaskReferenceText';
@@ -20,7 +20,7 @@ export function TeamAppearance({initial,onSave,onClose}:{initial?:TeamProfile;on
     setSaving(true);try{if(await onSave({name:name.trim(),icon}))onClose();}finally{setSaving(false);}
   }}>
     <Space direction="vertical" style={{width:'100%'}}>
-      {error&&<Alert type="error" message={error}/>}
+      {error&&<Alert type="error" title={error}/>}
       <label>团队名称<Input value={name} maxLength={40} placeholder="例如：工业AI团队" onChange={e=>setName(e.target.value)}/></label>
       {icon&&<img className="tm-team-icon-preview" src={icon} alt="团队图标预览"/>}
       <label>团队图标 <input type="file" accept="image/png,image/jpeg" onChange={e=>{const file=e.target.files?.[0];if(file)void readIcon(file);e.target.value='';}}/></label>
@@ -42,11 +42,14 @@ export function GroupMessages({author,onClose}:{author:(device:string)=>string;o
   };
   useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(),6500);return()=>window.clearInterval(timer);},[]);
   return <Modal title="组内留言" open footer={null} onCancel={onClose}>
-    {error&&<Alert type="error" message={error}/>}
-    <div className="tm-collaboration-list"><List locale={{emptyText:'暂无留言'}} dataSource={messages} rowKey={row=>row.device_id+row.message.id} renderItem={row=><List.Item><div>
-      <Typography.Text strong>{author(row.device_id)}</Typography.Text><small className="tm-secondary">　{new Date(row.message.at).toLocaleString('zh-CN')}</small>
-      <div className="tm-collaboration-text"><TaskReferenceText text={row.message.text} links={!draft.trim()&&!sending}/></div>
-    </div></List.Item>}/></div>
+    {error&&<Alert type="error" title={error}/>}
+    <div className="tm-collaboration-list">
+      {messages.length===0&&<div className="tm-secondary" style={{padding:'4px 0 10px'}}>暂无留言</div>}
+      {messages.map(row=><div key={row.device_id+row.message.id}>
+        <Typography.Text strong>{author(row.device_id)}</Typography.Text><small className="tm-secondary">　{new Date(row.message.at).toLocaleString('zh-CN')}</small>
+        <div className="tm-collaboration-text"><TaskReferenceText text={row.message.text} links={!draft.trim()&&!sending}/></div>
+      </div>)}
+    </div>
     <TaskTextArea className="tm-textarea" aria-label="留言内容" rows={3} maxLength={1500} value={draft} onValueChange={setDraft}/>
     <Space style={{marginTop:8}}>
       <Button type="primary" loading={sending} disabled={!draft.trim()} onClick={async()=>{setSending(true);try{await postGroupMessage(draft);setDraft('');await refresh();}catch(e){setError((e as Error).message);}finally{setSending(false);}}}>发送留言</Button>

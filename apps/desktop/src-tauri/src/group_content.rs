@@ -284,9 +284,12 @@ pub(crate) fn allowed_edit(peer: &ContentPeer, action: &str, payload: &mut Value
             let object = payload
                 .as_object_mut()
                 .ok_or_else(|| IpcError::new("invalid_edit", "人员资料格式无效", false))?;
-            object.remove("accountAction");
-            object.remove("accountEmail");
-            object.insert("email".into(), Value::String(String::new()));
+            // 联系邮箱与账号关联属于人员资料，随共享工作台同步。
+            // `link_current` 需要已登录的云端账号，桌面端没有该登录态，收到时移除该动作；
+            // `unlink` 与预留邮箱（accountEmail）需要保留。
+            if object.get("accountAction").and_then(Value::as_str) == Some("link_current") {
+                object.remove("accountAction");
+            }
         }
         "reorder_rows" => {
             if !matches!(
