@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,13 @@ func decodeStrict(raw []byte, v any) error {
 	return nil
 }
 func (s *workspaceSync) readMembers() (map[string]bool, error) {
+	s.membersMu.Lock()
+	defer s.membersMu.Unlock()
+	if info, err := os.Stat(s.peerFile); err == nil &&
+		s.membersList != nil && s.membersInfo != nil &&
+		info.ModTime().Equal(s.membersInfo.ModTime()) && info.Size() == s.membersInfo.Size() {
+		return s.membersList, nil
+	}
 	data, err := smallFile(s.peerFile, 65536)
 	if err != nil {
 		data, err = smallFile(s.peerFile, 65536)
@@ -84,6 +92,10 @@ func (s *workspaceSync) readMembers() (map[string]bool, error) {
 	if !ids[s.admin] || len(ids) > 64 {
 		return nil, errors.New("invalid membership or missing administrator")
 	}
+	if info, err := os.Stat(s.peerFile); err == nil {
+		s.membersInfo = info
+	}
+	s.membersList = ids
 	return ids, nil
 }
 
@@ -110,6 +122,23 @@ type releasePair struct {
 }
 
 var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,18})\.(0|[1-9][0-9]{0,18})\.(0|[1-9][0-9]{0,18})$`)
+
+// compareVersions 按数值比较三段版本号，返回 -1/0/1。
+func compareVersions(a, b string) int {
+	pa := strings.Split(a, ".")
+	pb := strings.Split(b, ".")
+	for i := 0; i < 3; i++ {
+		na, _ := strconv.ParseUint(pa[i], 10, 64)
+		nb, _ := strconv.ParseUint(pb[i], 10, 64)
+		if na != nb {
+			if na < nb {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
 
 func newCatalog(root, key string) (*releaseCatalog, error) {
 	k, err := deviceEncoding.DecodeString(key)
@@ -229,6 +258,9 @@ func publishRelease(args []string) error {
 	}
 	dest := filepath.Join(base, *version)
 	if !*rollback {
+		if active, err := c.current(*channel); err == nil && compareVersions(*version, active.version) < 0 {
+			return fmt.Errorf("version %s is older than the active %s; pass --rollback to reactivate it", *version, active.version)
+		}
 		pair, err := c.load(*source, *version, *channel)
 		if err != nil {
 			return err

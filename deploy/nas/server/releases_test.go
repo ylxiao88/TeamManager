@@ -82,6 +82,9 @@ func TestResidentPublication(t *testing.T) {
 		get("release.tmupdate", v)
 		get("linux-x86_64/release.tmupdate", v)
 	}
+	if err := pub("1.0.0", "stable", create("1.0.0", "stable")); err == nil {
+		t.Fatal("non-rollback downgrade was accepted")
+	}
 	b := create("1.0.2", "beta")
 	if pub("1.0.2", "stable", b) == nil {
 		t.Fatal("cross-channel publish")

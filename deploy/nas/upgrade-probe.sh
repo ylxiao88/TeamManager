@@ -3,6 +3,9 @@
 set -eu
 umask 077
 cd /run/teammanager
+case "$TM_UPGRADE_ID" in
+    ''|*[!a-zA-Z0-9_-]*) exit 1 ;;
+esac
 test ! -e /history/"$TM_UPGRADE_ID"/probe-ok || exit 0
 test -s fixture.sqlite3
 echo "b473e3bb35f6b2deadcf4b31996c41c07ab42b39539dadcf669fae6a97562040  fixture.sqlite3" | sha256sum -c -

@@ -122,11 +122,20 @@ func serve(args []string) error {
 	} else if *archiveKey != "" || *archivePermit != "" {
 		return errors.New("workspace archive requires TM_SYNC_ADMIN")
 	}
+	// ReadTimeout 覆盖整个请求（含请求体）。按最大上传量与最低吞吐计算，
+	// 避免慢链路的大快照被固定时长掐断，同时保留对慢速请求的上限。
+	readTimeout := time.Duration(limits.uploadBytes/(64*1024)) * time.Second
+	if readTimeout < 30*time.Minute {
+		readTimeout = 30 * time.Minute
+	}
+	if readTimeout > 2*time.Hour {
+		readTimeout = 2 * time.Hour
+	}
 	server := &http.Server{
 		Addr:              *listen,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       20 * time.Minute,
+		ReadTimeout:       readTimeout,
 		WriteTimeout:      30 * time.Minute,
 		IdleTimeout:       45 * time.Second,
 		MaxHeaderBytes:    16 * 1024,

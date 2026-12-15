@@ -76,33 +76,6 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	recovery := recoveryPath.FindStringSubmatch(path)
 	var syncGroup []string
 	if s.workspace != nil {
-		if s.workspace.peerFile != "" && path != "/device-challenge" {
-			if strings.HasPrefix(update, "beta/") && r.Header.Get("X-TM-Device") == "" {
-				http.Error(w, "Beta requires an authenticated workspace device", http.StatusUnauthorized)
-				return
-			}
-			members, err := s.workspace.readMembers()
-			if err != nil {
-				http.Error(w, "Membership unavailable", 503)
-				return
-			}
-			if id := r.Header.Get("X-TM-Device"); id != "" && !members[id] {
-				http.Error(w, "Device authentication failed", 401)
-				return
-			}
-			if user, _, ok := r.BasicAuth(); ok {
-				for id := range s.workspace.accounts[user] {
-					if !members[id] {
-						http.Error(w, "Access revoked", 403)
-						return
-					}
-				}
-				if backup != nil && !members[backup[1]] || recovery != nil && !members[recovery[1]] {
-					http.Error(w, "Access revoked", 403)
-					return
-				}
-			}
-		}
 		syncGroup = workspaceSyncPath.FindStringSubmatch(path)
 		if syncGroup == nil && s.workspace.archive != nil {
 			syncGroup = workspaceArchivePath.FindStringSubmatch(path)
@@ -112,6 +85,39 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				s.workspace.exchangePresence(w, r, group[1])
 			}
 			return
+		}
+		if s.workspace.peerFile != "" && path != "/device-challenge" {
+			// 只有依赖成员身份的路径才读取名单；稳定版下载等路由不受 peers.json 瞬时报错影响。
+			_, basicUser, _ := r.BasicAuth()
+			needsMembership := backup != nil || recovery != nil || syncGroup != nil ||
+				strings.HasPrefix(update, "beta/") || r.Header.Get("X-TM-Device") != "" || basicUser != ""
+			if needsMembership {
+				if strings.HasPrefix(update, "beta/") && r.Header.Get("X-TM-Device") == "" {
+					http.Error(w, "Beta requires an authenticated workspace device", http.StatusUnauthorized)
+					return
+				}
+				members, err := s.workspace.readMembers()
+				if err != nil {
+					http.Error(w, "Membership unavailable", 503)
+					return
+				}
+				if id := r.Header.Get("X-TM-Device"); id != "" && !members[id] {
+					http.Error(w, "Device authentication failed", 401)
+					return
+				}
+				if user, _, ok := r.BasicAuth(); ok {
+					for id := range s.workspace.accounts[user] {
+						if !members[id] {
+							http.Error(w, "Access revoked", 403)
+							return
+						}
+					}
+					if backup != nil && !members[backup[1]] || recovery != nil && !members[recovery[1]] {
+						http.Error(w, "Access revoked", 403)
+						return
+					}
+				}
+			}
 		}
 	}
 	if s.workspace != nil && s.workspace.deviceAuth != nil {
