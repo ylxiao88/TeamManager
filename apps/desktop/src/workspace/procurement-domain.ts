@@ -12,7 +12,10 @@ export function saveProcurement(data:Workspace,payload:unknown,at:string,uuid:()
   const previous = input.id ? requireValue(data.procurements.find(p => p.id === input.id), '采购不存在') : undefined;
   const insertionAnchor=afterProcurementId?requireValue(data.procurements.find(p=>p.id===afterProcurementId&&!p.archived),'插入位置不存在或已归档，请刷新后重试'):undefined;
   if(previous&&insertionAnchor)throw new DomainError('插入位置仅用于新建采购');
-  if(insertionAnchor)activeProject(data,insertionAnchor.projectId);
+  if(insertionAnchor){
+    activeProject(data,insertionAnchor.projectId);
+    if(insertionAnchor.projectId!==input.projectId)throw new DomainError('插入位置必须是同一项目下的采购');
+  }
   if (previous?.archived) throw new DomainError('采购已归档，请先恢复');
   if (previous && previous.projectId !== input.projectId) throw new DomainError('不能将采购转移到其他项目');
   if (project.status === 'completed' && input.status === 'active') throw new DomainError('请先将项目恢复为进行中，再添加采购');
