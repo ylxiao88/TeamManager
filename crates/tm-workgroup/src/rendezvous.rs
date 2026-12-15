@@ -310,7 +310,7 @@ pub(crate) async fn request(
             if let Some(v) = pair.rx.open_bound(&body, &packet)
                 && v.iter().all(SocketAddr::is_ipv4)
             {
-                let path = mapping.ok_or_else(invalid)?.open(&v).await?;
+                let path = mapping.ok_or_else(invalid)?.open(&v, udp_round(&packet)).await?;
                 return Ok((path.locals().collect(), Some(path)));
             }
         } else if let Some(v) = pair.rx.open(&body)
@@ -384,7 +384,7 @@ pub async fn listen(
                         let p=&pairs[index];
                         if let Ok(mapping)=mapping
                             && let Ok(reply)=p.tx.seal_bound(&key,&mapping.candidates(remote.len()>1),&body)
-                            && let Ok(path)=mapping.open(&remote).await
+                            && let Ok(path)=mapping.open(&remote,udp_round(&body)).await
                         {
                             let peer=p.rx.from;
                             let locals:Vec<_>=path.locals().collect();
@@ -530,4 +530,13 @@ mod tests {
             assert!(tx.seal(&a, &[v.parse().unwrap()]).is_err());
         }
     }
+}
+
+
+fn udp_round(packet: &[u8]) -> Option<u32> {
+    if std::env::var("TM_NAS_UDP_DIAGNOSTICS").as_deref() != Ok("1") {
+        return None;
+    }
+    let hash = digest::digest(&digest::SHA256, packet);
+    Some(u32::from_be_bytes(hash.as_ref()[..4].try_into().unwrap()))
 }

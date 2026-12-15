@@ -177,13 +177,13 @@ impl Mapping {
     }
 
     // Only the exact public tuples in a signed offer can receive or supply packets.
-    pub async fn open(self, remote: &[SocketAddr]) -> Result<Path> {
+    pub async fn open(self, remote: &[SocketAddr], round: Option<u32>) -> Result<Path> {
         if !(1..=2).contains(&remote.len()) || remote.iter().any(|a|
             !public(a) || a.port()<1024 || *a==self.address || Some(*a)==self.alternate)
             || remote.windows(2).any(|p|p[0]==p[1]) {
             return Err(ErrorKind::InvalidInput.into());
         }
-        self.bridge_all(remote).await
+        self.bridge_observed(remote, round).await
     }
 
     #[cfg(test)]
@@ -191,7 +191,12 @@ impl Mapping {
         self.bridge_all(&[remote]).await
     }
 
+    #[cfg(test)]
     async fn bridge_all(self, remote: &[SocketAddr]) -> Result<Path> {
+        self.bridge_observed(remote, None).await
+    }
+
+    async fn bridge_observed(self, remote: &[SocketAddr], round: Option<u32>) -> Result<Path> {
         // Separate loopback endpoints keep QUIC path validation independent.
         let outer=self.socket;
         let mut inner=Vec::new();
@@ -208,30 +213,39 @@ impl Mapping {
             let mut punch=tokio::time::interval(Duration::from_millis(250));
             punch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut left=8;
+            let mut stats=Window::default();
+            stats.round=round;
+            let report=Instant::now()+Duration::from_secs(8);
             let mut deadline=Instant::now()+Duration::from_secs(30);
             loop {
                 tokio::select! {
                     _=tokio::time::sleep_until(deadline)=>break,
+                    _=tokio::time::sleep_until(report),if stats.round.is_some()=>stats.emit("8s"),
                     _=punch.tick(),if left>0=>{
                         left-=1;
-                        for addr in &remote { let _=outer.send_to(&[0],addr).await; }
+                        for addr in &remote { stats.sent(true,outer.send_to(&[0],addr).await); }
                     }
                     result=outer.recv_from(&mut inbound)=>match result {
-                        Ok((n,from)) if n>=16=>{
-                            if let Some(i)=remote.iter().position(|a|*a==from){
-                                let _=inner[i].send(&inbound[..n]).await;
+                        Ok((n,from))=>{
+                            if let Some(i)=stats.route(&remote,from,&inbound[..n]){
+                                let result=inner[i].send(&inbound[..n]).await;
+                                if stats.round.is_some() {
+                                    if result.is_ok(){stats.forwarded+=1}else{stats.forward_err+=1}
+                                }
                             }
                         }
-                        Err(e) if !transient(&e)=>break,
-                        _=>{}
+                        Err(e)=>{
+                            if stats.round.is_some(){stats.rx_err+=1}
+                            if !transient(&e){break}
+                        }
                     },
                     result=inner[0].recv(&mut first)=>match result {
-                        Ok(n)=>{ deadline=Instant::now()+Duration::from_secs(90); let _=outer.send_to(&first[..n],remote[0]).await; }
+                        Ok(n)=>{ deadline=Instant::now()+Duration::from_secs(90); stats.sent(false,outer.send_to(&first[..n],remote[0]).await); }
                         Err(e) if !transient(&e)=>break,
                         _=>{}
                     },
                     result=async {inner[1].recv(&mut other).await},if second.is_some()=>match result {
-                        Ok(n)=>{ deadline=Instant::now()+Duration::from_secs(90); let _=outer.send_to(&other[..n],remote[1]).await; }
+                        Ok(n)=>{ deadline=Instant::now()+Duration::from_secs(90); stats.sent(false,outer.send_to(&other[..n],remote[1]).await); }
                         Err(e) if !transient(&e)=>break,
                         _=>{}
                     }
@@ -241,6 +255,83 @@ impl Mapping {
         Ok(Path{local,second,task})
     }
 }
+// Only a short digest of the encrypted request links the two diagnostic windows.
+#[derive(Default)]
+struct Window {
+    round: Option<u32>,
+    tx_probe: u64,
+    tx_data: u64,
+    tx_err: u64,
+    rx_probe: u64,
+    rx_data: u64,
+    rx_err: u64,
+    wrong_port: u64,
+    foreign: u64,
+    short: u64,
+    forwarded: u64,
+    forward_err: u64,
+}
+
+impl Window {
+    fn sent(&mut self, probe: bool, result: io::Result<usize>) {
+        if self.round.is_none() { return }
+        match result {
+            Err(_) => self.tx_err += 1,
+            Ok(_) if probe => self.tx_probe += 1,
+            Ok(_) => self.tx_data += 1,
+        }
+    }
+
+    fn route(&mut self, peers: &[SocketAddr], from: SocketAddr, data: &[u8]) -> Option<usize> {
+        let index = peers.iter().position(|a| *a == from);
+        if self.round.is_some() {
+            match index {
+                None if peers.iter().any(|a| a.ip() == from.ip()) => self.wrong_port += 1,
+                None => self.foreign += 1,
+                Some(_) if data == [0] => self.rx_probe += 1,
+                Some(_) if data.len() < 16 => self.short += 1,
+                Some(_) => self.rx_data += 1,
+            }
+        }
+        index.filter(|_| data.len() >= 16)
+    }
+
+    fn emit(&mut self, elapsed: &str) {
+        if let Some(id) = self.round.take() {
+            use std::io::Write;
+            let _ = writeln!(io::stderr(), "udp {id:08x} {elapsed} tx={}/{}/{} rx={}/{}/{} port={} other={} short={} fwd={}/{}",
+                self.tx_probe, self.tx_data, self.tx_err, self.rx_probe, self.rx_data,
+                self.rx_err, self.wrong_port, self.foreign, self.short, self.forwarded, self.forward_err);
+        }
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) { self.emit("early"); }
+}
+
+#[test]
+fn diagnostics_preserve_exact_tuple_filter() {
+    let a = "127.0.0.1:4000".parse().unwrap();
+    let b = "127.0.0.1:4001".parse().unwrap();
+    let mut w = Window::default();
+    w.round = Some(1);
+    assert_eq!(w.route(&[a], b, &[1;32]), None);
+    assert_eq!(w.route(&[a], "127.0.0.2:4000".parse().unwrap(), &[1;32]), None);
+    assert_eq!(w.route(&[a], a, &[0]), None);
+    assert_eq!(w.route(&[a], a, &[1;15]), None);
+    assert_eq!(w.route(&[a,b], b, &[1;16]), Some(1));
+    assert_eq!((w.wrong_port,w.foreign,w.rx_probe,w.short,w.rx_data),(1,1,1,1,1));
+    w.sent(true, Ok(1));
+    w.sent(false, Ok(1200));
+    w.sent(false, Err(ErrorKind::Other.into()));
+    assert_eq!((w.tx_probe,w.tx_data,w.tx_err),(1,1,1));
+    w.emit("test");
+    assert!(w.round.is_none());
+    assert_eq!(w.route(&[a], a, &[1;16]), Some(0));
+    assert_eq!(w.rx_data,1);
+}
+
 fn transient(e: &io::Error) -> bool {
     matches!(
         e.kind(),
