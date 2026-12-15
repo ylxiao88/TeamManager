@@ -193,6 +193,8 @@ fn scalar_field(name: &str) -> bool {
             | "accepted"
             | "interface_index"
             | "ipv6_default_route"
+            | "revision"
+            | "clock_ms"
     )
 }
 impl Fields {

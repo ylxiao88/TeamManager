@@ -60,6 +60,10 @@ impl<'a, P: ProjectRepository, T: TaskRepository> ProjectService<'a, P, T> {
             .projects
             .get(id)?
             .ok_or_else(|| DomainError::NotFound(id.to_string()))?;
+        // 已软删除的项目不可再修改，否则会向同步日志写入已删实体的变更。
+        if p.is_deleted() {
+            return Err(DomainError::NotFound(id.to_string()));
+        }
         p.rename(name, self.clock)?;
         self.projects.update(&p)?;
         self.record_update(&p)?;
@@ -96,6 +100,9 @@ impl<'a, P: ProjectRepository, T: TaskRepository> ProjectService<'a, P, T> {
             .projects
             .get(id)?
             .ok_or_else(|| DomainError::NotFound(id.to_string()))?;
+        if p.is_deleted() {
+            return Err(DomainError::NotFound(id.to_string()));
+        }
         p.description = description.filter(|d| !d.trim().is_empty());
         p.updated_at_ms = self.clock.now_ms();
         self.projects.update(&p)?;

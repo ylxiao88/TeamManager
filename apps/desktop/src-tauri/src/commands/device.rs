@@ -117,6 +117,12 @@ pub async fn bind_device_member(
             return Err(IpcError::new("not_found", "成员不存在或已删除", false));
         }
     }
+    if DeviceRepository::get(&repo, id)
+        .map_err(IpcError::from)?
+        .is_none()
+    {
+        return Err(IpcError::new("not_found", "设备不存在", false));
+    }
     network.shutdown().await;
     MemberService::new(&repo, &repo, &state.store, state.device_id, &state.clock)
         .bind_device_member(id, member)

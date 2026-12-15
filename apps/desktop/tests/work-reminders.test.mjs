@@ -11,6 +11,7 @@ const data={people:[],projects:[{id:'project',name:'项目'}],procurements:[],ta
   task('eight-days','2026-12-11'),
   task('archived','2026-12-01',{archived:true,executionMentions:[mention('archive-tag')]}),
   task('deleted','2026-12-01',{deletedAt:'2026-12-02',executionMentions:[mention('deleted-tag')]}),
+  task('cancelled','2026-12-01',{status:'cancelled',progress:30}),
 ],dispatches:[
   dispatch('accept-many','pending',{ownerIds:['other','me'],mentions:[mention('dispatch-tag','me','2026-12-03T05:00:00Z')]}),
   dispatch('review-mine','review',{issuerId:'me'}),
@@ -25,6 +26,8 @@ test('shared reminders group dispatch work, task deadlines and mentions by exact
   assert.deepEqual(reminders.groups.review.map(row=>row.targetId),['review-mine']);
   assert.deepEqual(reminders.groups.overdue.map(row=>row.targetId),['overdue']);
   assert.deepEqual(reminders.groups.soon.map(row=>row.targetId),['soon']);
+  assert.equal(reminders.groups.overdue.some(row=>row.targetId==='cancelled'),false,'已取消任务不应计入逾期');
+  assert.equal(reminders.groups.soon.some(row=>row.targetId==='cancelled'),false,'已取消任务不应计入临期');
   assert.deepEqual(reminders.mentionIds,['dispatch-tag','task-tag','archive-tag']);
   assert.equal(reminders.groups.mentions.at(-1).archived,true);
   assert.equal(reminders.unreadMentions,1);

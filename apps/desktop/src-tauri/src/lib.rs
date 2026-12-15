@@ -181,6 +181,14 @@ pub(crate) fn test_build_label() -> Option<&'static str> {
     }
 }
 
+/// 日志目录必须与状态实际使用的数据库目录保持一致。
+/// 安装模式下数据库位于 `<安装目录>/data`，而不是旧的 `%LOCALAPPDATA` 目录。
+fn production_log_dir(legacy: &std::path::Path) -> std::path::PathBuf {
+    crate::database_location::data_directory(legacy)
+        .map(|data| data.join("logs"))
+        .unwrap_or_else(|_| legacy.join("logs"))
+}
+
 pub fn run() {
     // A regular build must reject the test flag before opening data or credentials.
     #[cfg(not(feature = "acceptance"))]
@@ -226,7 +234,7 @@ pub fn run() {
                 let dir = app.path().local_data_dir()?.join("TeamManager");
                 #[cfg(not(feature = "acceptance"))]
                 let state = {
-                    diagnostics::init(&dir.join("logs"), "production");
+                    diagnostics::init(&production_log_dir(&dir), "production");
                     AppState::bootstrap_installed(&dir).map_err(std::io::Error::other)?
                 };
                 #[cfg(feature = "acceptance")]
@@ -288,7 +296,7 @@ pub fn run() {
                     )
                     .map_err(std::io::Error::other)?
                 } else {
-                    diagnostics::init(&dir.join("logs"), "production");
+                    diagnostics::init(&production_log_dir(&dir), "production");
                     AppState::bootstrap_installed(&dir).map_err(std::io::Error::other)?
                 };
                 Ok(state)

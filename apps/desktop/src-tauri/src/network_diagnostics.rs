@@ -94,7 +94,7 @@ fn interface(raw: RawInterface) -> InterfaceDto {
         && (raw.operational_status.is_empty() || raw.operational_status.eq_ignore_ascii_case("up"));
     // No raw interface alias, shell output or arbitrary error text is persisted.
     let log_address = raw.address.split('%').next().unwrap_or(&raw.address);
-    tracing::info!(target: "tm_desktop::diagnostics", event = "interface_address", interface_index = raw.interface_index, address = log_address, reason = kind, accepted = eligible);
+    tracing::info!(target: "tm_desktop::diagnostics", event = "interface_address", interface_index = raw.interface_index, address = log_address, reason = reason, accepted = eligible);
     InterfaceDto {
         interface_name: raw.interface_name,
         address: raw.address,

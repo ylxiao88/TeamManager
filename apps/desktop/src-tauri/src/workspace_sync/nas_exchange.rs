@@ -383,6 +383,20 @@ fn merge(
             return Err(invalid());
         }
         if queue.journal_order != order {
+            // 有序日志收缩（例如 NAS 状态从旧备份恢复）时，丢失的 key 必须退场，
+            // 否则它们仍被当作已发布而永不重传，还占用待同步容量。
+            let current: BTreeSet<_> = order.iter().collect();
+            let retired: Vec<_> = queue.nas_journal.iter().filter(|key| !current.contains(key))
+                .cloned().collect();
+            changed |= !retired.is_empty();
+            for key in retired {
+                queue.nas_journal.remove(&key);
+                if queue.pending.get(&key).is_some_and(|packet| packet.operation.author == peer.device_id) {
+                    queue.rejected.insert(key);
+                } else {
+                    queue.pending.remove(&key);
+                }
+            }
             queue.journal_order = order;
             changed = true;
         }
@@ -710,10 +724,11 @@ pub(crate) async fn nas_round(state: &AppState) -> IpcResult<()> {
             }
             if pass == 0 {
                 let operations = reply.operations.take().unwrap_or_default();
-                let page = operations.iter().map(|p| p.operation.key()).collect();
+                let mut applied = Vec::new();
                 for op in operations {
                     let local = current(state, &connection, &peer)?;
                     op.verify(&local)?;
+                    let key = op.operation.key();
                     let request = ContentRequest::ApplyOperation {
                         operation: serde_json::to_value(op).map_err(|_| invalid())?,
                     };
@@ -724,9 +739,14 @@ pub(crate) async fn nas_round(state: &AppState) -> IpcResult<()> {
                             .await
                     {
                         advanced |= snapshot_version(&snapshot) > req.version;
+                        // 只确认真正应用成功的操作。失败的操作保留在 NAS 待重试，
+                        // 否则会被当作已确认而永不回执、永不重传。
+                        applied.push(key);
                     }
                 }
-                state.nas.advance_page(&connection, page);
+                if !applied.is_empty() {
+                    state.nas.advance_page(&connection, applied);
+                }
             }
             None
         } else {

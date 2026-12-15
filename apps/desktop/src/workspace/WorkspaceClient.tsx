@@ -495,6 +495,10 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     if(draft){
       const original=draftBase(snapshot.data,action,payload,draft);
       if(original)base={...snapshot,data:original};
+      else if(draft.base===undefined&&expectedRevision!==snapshot.revision){
+        // 新建记录的草稿没有可逐字段 rebase 的行；按最新版本保存，避免草稿永久卡死。
+        expectedRevision=snapshot.revision;base=snapshot;
+      }
       else if(expectedRevision!==snapshot.revision||draft.column)throw Object.assign(new Error('字段配置已变化'),{code:'conflict'});
     }
     const rebase=async(latest:SharedData,peer:boolean,peerView?:OfflineWorkspace|null,
@@ -551,6 +555,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     setBusy(true);
     try{
       await commitEdit('change_dispatch',change,revision);
+      if(change.operation==='issue')for(const entry of drafts.readActive())if(entry.rowId===change.id)drafts.discard(entry.id);
     }
     catch(error){
       if(isIpcError(error)&&['workgroup_unauthorized','workgroup_quarantined'].includes(error.code))setDispatchAccessDenied(true);
@@ -683,6 +688,8 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     const savedPosition=positions.current.get(locationKey(place));
     showPosition(savedPosition||{...blank(place),search:saved.search,filter:saved.status,
       layout:{view:saved.view,collapsed:[],collapsedOwners:[],deleted:false}});
+    // showPosition resets criteria for the global task section; re-apply the view's own filters.
+    setCriteria(saved.criteria??emptyTaskFilters);
   };
   const saveLibrary=(value:TaskViewLibrary)=>{
     try{localStorage.setItem(viewLibraryKey,JSON.stringify(value));setSavedLibrary({key:viewLibraryKey,value});return true;}

@@ -102,3 +102,9 @@ test('procurement child fields follow stable step IDs and skip children deleted 
   const cleared=mutate(remote,'save_procurement',{...purchase,steps:[purchase.steps[1]]});
   assert.equal(validateWorkspace(cleared).tableFields.procurements.cells[tableRowKey(purchase.id,purchase.steps[0].id)],undefined);
 });
+
+test('workspace import rejects duplicate procurement step ids instead of storing an uneditable record',()=>{
+  const data=fixture(),purchase=data.procurements[0];
+  const duplicate={...data,procurements:[{...purchase,steps:[...purchase.steps,{...purchase.steps[1],name:'重复节点'}]}]};
+  assert.throws(()=>validateWorkspace(duplicate),/采购节点标识重复/);
+});

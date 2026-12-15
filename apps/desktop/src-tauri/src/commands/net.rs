@@ -14,7 +14,7 @@ use tm_storage::repo_impl::SqliteRepo;
 
 #[derive(Default)]
 pub struct NetworkState {
-    node: Option<Node>,
+    node: Option<Arc<Node>>,
     sessions: HashMap<DeviceId, Session>,
 }
 
@@ -113,7 +113,7 @@ pub async fn start_network(state: State<'_, AppState>) -> IpcResult<NetStatusDto
     .await
     .map_err(IpcError::from)?;
     // Keep a successfully started node even if address collection is not ready yet.
-    network.node = Some(node);
+    network.node = Some(Arc::new(node));
     network.status(state.device_id).await
 }
 
@@ -146,12 +146,16 @@ pub async fn connect_to_peer(
             false,
         )
     })?;
-    let mut network = state.network.lock().await;
-    state.ensure_legacy_mode()?;
-    let node = network
-        .node
-        .as_ref()
-        .ok_or_else(|| IpcError::from(tm_net::NetError::NotStarted))?;
+    // 只在取 Node 引用时持锁；拨号期间释放锁，避免阻塞其它网络命令。
+    let node = {
+        let network = state.network.lock().await;
+        state.ensure_legacy_mode()?;
+        network
+            .node
+            .as_ref()
+            .map(Arc::clone)
+            .ok_or_else(|| IpcError::from(tm_net::NetError::NotStarted))?
+    };
     let repo = SqliteRepo::new(&state.store);
     let peer = DeviceRepository::get(&repo, target)
         .map_err(IpcError::from)?
@@ -179,7 +183,7 @@ pub async fn connect_to_peer(
         peer_member_id: session.claimed_member_id.to_string(),
         connected: true,
     };
-    network.sessions.insert(target, session);
+    state.network.lock().await.sessions.insert(target, session);
     Ok(result)
 }
 

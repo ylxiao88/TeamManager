@@ -213,6 +213,7 @@ pub async fn revoke_workgroup_device(
     state: State<'_, AppState>,
     device_id: String,
 ) -> IpcResult<WorkgroupStatusDto> {
+    let _permit = state.nas.member_permit().await?;
     state
         .workgroup
         .revoke(DeviceId::parse(&device_id).map_err(IpcError::from)?)

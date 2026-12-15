@@ -1,5 +1,6 @@
 import type {Task,Workspace} from './model.ts';
 import {taskProgressRollups} from './task-progress.ts';
+import {unfinished} from './domain-rules.ts';
 
 export type DeadlineTask=Pick<Task,'status'|'dueDate'|'deletedAt'>;
 export type DeadlineTone='normal'|'soon'|'overdue'|'neutral'|'closed';
@@ -45,10 +46,10 @@ export function personalTaskDeadlines(data:Workspace,personId:string|undefined,t
   const archivedProjects=new Set(data.projects.filter(project=>project.archived).map(project=>project.id));
   const rollups=taskProgressRollups(data.tasks);
   for(const task of data.tasks){
-    if(task.archived||task.deletedAt||archivedProjects.has(task.projectId)||(rollups.get(task.id)??task.progress)===100||
+    if(task.archived||task.deletedAt||archivedProjects.has(task.projectId)||!unfinished(task)||(rollups.get(task.id)??task.progress)===100||
       (task.ownerId!==personId&&!task.collaboratorIds.includes(personId)))continue;
     pending.push(task);
-    const {tone}=taskDeadline({...task,status:'in_progress'},today);
+    const {tone}=taskDeadline(task,today);
     if(tone==='overdue')overdue.push(task);
     if(tone==='soon')soon.push(task);
   }
@@ -62,7 +63,8 @@ export function teamTaskDeadlines(tasks:Task[],today:string){
   const upcoming:Task[]=[];
   let overdue=0;
   for(const task of tasks){
-    const {tone}=taskDeadline({...task,status:'in_progress'},today);
+    if(!unfinished(task))continue;
+    const {tone}=taskDeadline(task,today);
     if(tone==='soon')upcoming.push(task);
     if(tone==='overdue')overdue++;
   }

@@ -89,7 +89,8 @@ export function validateWorkspace(input:unknown):Workspace{
   const checkPerson=(key:string)=>{if(key&&!people.has(key))throw Error('负责人或人员关联不存在');};
   for(const p of data.projects){const code=p.code.trim().toLowerCase();if(code&&codes.has(code))throw Error('项目编号冲突，请先处理后再导入');if(code)codes.add(code);checkPerson(p.ownerId);p.memberIds.forEach(checkPerson);}
   for(const t of data.tasks){if(!projects.has(t.projectId))throw Error('任务所属项目不存在');checkPerson(t.ownerId);t.collaboratorIds.forEach(checkPerson);t.executionMentions?.forEach(entry=>checkPerson(entry.personId));for(const key of [...t.dependencyIds,...(t.parentTaskId?[t.parentTaskId]:[])])if(!tasks.has(key)||tasks.get(key)!.projectId!==t.projectId||key===t.id)throw Error('任务层级或依赖关联无效');}
-  for(const p of data.procurements){if(!projects.has(p.projectId))throw Error('采购所属项目不存在');checkPerson(p.ownerId);p.steps.forEach(s=>checkPerson(s.ownerId));}
+  for(const p of data.procurements){if(!projects.has(p.projectId))throw Error('采购所属项目不存在');checkPerson(p.ownerId);
+    const stepIds=new Set<string>();for(const s of p.steps){checkPerson(s.ownerId);if(stepIds.has(s.id))throw Error('采购节点标识重复，未修改数据');stepIds.add(s.id);}}
   for(const m of data.marketOpportunities||[])m.ownerIds.forEach(checkPerson);
   taskGraph(data);
   if(workspaceBytes(data)>MAX_WORKSPACE_BYTES)throw Error('工作台容量超过2MB，未修改数据');

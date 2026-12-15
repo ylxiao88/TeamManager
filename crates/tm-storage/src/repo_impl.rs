@@ -137,15 +137,14 @@ impl ProjectRepository for SqliteRepo<'_> {
             .lock()
             .execute(
                 "UPDATE projects SET name=?2,description=?3,owner_member_id=?4,
-                                     updated_at=?5,deleted_at=?6
-                 WHERE project_id=?1",
+                                     updated_at=?5
+                 WHERE project_id=?1 AND deleted_at IS NULL",
                 params![
                     p.id.to_string(),
                     p.name,
                     p.description,
                     p.owner.map(|m| m.to_string()),
-                    p.updated_at_ms,
-                    p.deleted_at_ms
+                    p.updated_at_ms
                 ],
             )
             .map_err(storage_err("更新项目失败"))?;
@@ -586,5 +585,23 @@ mod tests {
             TaskRepository::get(&repo, t.id).unwrap().unwrap().status,
             TaskStatus::InProgress
         );
+    }
+
+    #[test]
+    fn project_update_rejects_soft_deleted_row_without_resurrecting() {
+        let s = store();
+        let repo = SqliteRepo::new(&s);
+        let clock = FixedClock(1_000);
+        let mut p = Project::new("P".into(), &clock).unwrap();
+        ProjectRepository::create(&repo, &p).unwrap();
+        ProjectRepository::soft_delete(&repo, p.id, 2_000).unwrap();
+        p.name = "改名".into();
+        assert!(
+            ProjectRepository::update(&repo, &p).is_err(),
+            "已软删除的项目不可再更新"
+        );
+        let reloaded = ProjectRepository::get(&repo, p.id).unwrap().unwrap();
+        assert!(reloaded.is_deleted(), "更新失败不得把已删除项目复活");
+        assert_eq!(reloaded.name, "P");
     }
 }
