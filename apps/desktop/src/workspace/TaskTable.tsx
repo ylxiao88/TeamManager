@@ -484,7 +484,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
     if (!draft || draft.id) return null;
     return <TaskDraftRow columns={columns} available={available} resolveRelation={resolveRelation} customEditable={customEditable} riskEditable={canEditRisk} today={today} draft={draft} projects={projects} people={people} tasks={tasks} busy={busy || saving} failed={saveFailed} failure={saveFailure} rowRef={rowEditorRef} detailsRef={rowDetailsRef} formRef={rowFormRef} onBlur={rowEditorBlur} onKeyDown={editorKeyDown} onSubmit={event => { event.preventDefault(); if (!busy && !saving) void save(); }} onPatch={patch => setDraft(current => current ? { ...current, ...patch } : current)} onProjectChange={changeProject} onProgressChange={changeProgress} isParentAllowed={projectEditable}/>;
   };
-  const renderTask = (layoutTask: TrackedTask): ReactNode => {
+  const renderTask = (layoutTask: TrackedTask, boundaryTaken=false): ReactNode => {
     const task=layoutTask.id===editBase?.id?(liveEditRecord??layoutTask):layoutTask;
     if (!visibleSet.has(task.id)) return null;
     const children = byOwner?[]:childrenOf(task.id).filter(child => visibleSet.has(child.id));
@@ -551,9 +551,10 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
         <TableInsertRow colSpan={columns.length} indent={Math.min(depth+1,8)*14}
           label={`在“${task.title}”下方添加子任务`} title="添加子任务" disabled={busy||hasDraft}
           onAdd={()=>startNew(task.projectId,task.id,{insertBeforeTaskId:firstChild.id})}/>}
-      {isExpanded&&children.map(renderTask)}
+      {/* The last visible descendant shares the enclosing branch's insertion boundary. */}
+      {isExpanded&&children.map((child,index)=>renderTask(child,index===children.length-1&&(editable||boundaryTaken)))}
       {insertingHere&&!insertingBeforeChild?renderEditor()
-        :editable&&<TableInsertRow colSpan={columns.length} indent={Math.min(depth,8)*14} label={`在“${task.title}”后添加同级任务`}
+        :editable&&!boundaryTaken&&<TableInsertRow colSpan={columns.length} indent={Math.min(depth,8)*14} label={`在“${task.title}”后添加同级任务`}
           title="添加同级任务" disabled={busy||hasDraft} onAdd={()=>startNew(task.projectId,task.parentTaskId||"",{insertAfterTaskId:task.id})}/>}
     </Fragment>;
   };
@@ -633,8 +634,8 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
         return <Fragment key={group.ownerId}><tr className="tt-owner-group" data-owner-group={group.ownerId}><th scope="rowgroup" colSpan={columns.length}><button type="button" className="tt-owner-toggle" aria-label={`${expanded?'收起':'展开'}负责人分组：${group.label}`} aria-expanded={expanded} disabled={!!draft||busy} onClick={()=>{
           display.switchView('table');
           setCollapsedOwners(current=>{const next=new Set(current);expanded?next.add(group.ownerId):next.delete(group.ownerId);return next;});
-        }}>{expanded?<ChevronDown size={14}/>:<ChevronRight size={14}/>}<strong>{group.label}</strong><span className="tt-owner-count">{group.tasks.length} 项任务</span>{group.detail&&<small title={group.ownerId}>{group.detail}</small>}</button></th></tr>{expanded&&group.tasks.map(renderTask)}</Fragment>;
-      }):roots.map(renderTask)}
+        }}>{expanded?<ChevronDown size={14}/>:<ChevronRight size={14}/>}<strong>{group.label}</strong><span className="tt-owner-count">{group.tasks.length} 项任务</span>{group.detail&&<small title={group.ownerId}>{group.detail}</small>}</button></th></tr>{expanded&&group.tasks.map(task=>renderTask(task))}</Fragment>;
+      }):roots.map(task=>renderTask(task))}
       {!filteredRows&&!showCreateRow&&<tr><td colSpan={columns.length} className="tt-empty">{showDeleted?"回收视图为空。":"没有匹配的任务。"}</td></tr>}
     </tbody></table></div></div></>}
     {columnDialog&&<TableColumnSettingsDialog settings={columnSettings} available={available} populated={populatedColumns}

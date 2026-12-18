@@ -51,7 +51,7 @@ pub struct WorkgroupStatus {
     pub last_error: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct ClientVersions {
     pub software: Option<String>,
     pub data: Option<String>,
@@ -69,27 +69,6 @@ fn operating_system_label(value: &str) -> Option<&'static str> {
 }
 
 impl ClientVersions {
-    fn from_wire(value: serde_json::Value) -> Self {
-        let numbers = VersionNumbers::parse(&value);
-        Self {
-            software: numbers.software,
-            data: numbers.data,
-            operating_system: value
-                .get("operating_system")
-                .and_then(serde_json::Value::as_str)
-                .and_then(operating_system_label)
-                .map(str::to_owned),
-        }
-    }
-}
-
-#[derive(Clone, Default, PartialEq, Eq, Serialize)]
-struct VersionNumbers {
-    software: Option<String>,
-    data: Option<String>,
-}
-
-impl VersionNumbers {
     fn parse(value: &serde_json::Value) -> Self {
         let version = |key, max_len| {
             value
@@ -107,6 +86,10 @@ impl VersionNumbers {
         Self {
             software: version("software", 40),
             data: version("data", 32),
+            operating_system: value.get("operating_system")
+                .and_then(serde_json::Value::as_str)
+                .and_then(operating_system_label)
+                .map(str::to_owned),
         }
     }
 
@@ -130,7 +113,7 @@ impl VersionNumbers {
             .filter(|member| !member.revoked)
             .filter_map(|member| {
                 let versions = Self::parse(entries.get(member.device_id.to_string())?);
-                (versions.software.is_some() || versions.data.is_some())
+                (versions.software.is_some() || versions.data.is_some() || versions.operating_system.is_some())
                     .then_some((member.device_id, versions))
             })
             .collect()
@@ -168,7 +151,6 @@ impl Drop for DialGuard<'_> {
 struct PeerSession {
     initiator: DeviceId,
     connection: Connection,
-    operating_system: Option<String>,
     edit_presence: Option<PresenceLease>,
 }
 
@@ -185,7 +167,7 @@ pub struct Manager {
     sessions: Mutex<HashMap<DeviceId, PeerSession>>,
     dialing: Mutex<std::collections::HashSet<(u64, DeviceId)>>,
     dial_cursor: AtomicU64,
-    peer_version_cache: Mutex<HashMap<DeviceId, VersionNumbers>>,
+    peer_version_cache: Mutex<HashMap<DeviceId, ClientVersions>>,
     versions: Mutex<LocalVersions>,
     edit_presence: Mutex<(u64, Option<(String, PresenceLease)>)>,
     edit_presence_changed: tokio::sync::watch::Sender<()>,
@@ -280,7 +262,7 @@ impl Manager {
         }
         let peer_version_cache = state
             .as_ref()
-            .map(|roster| VersionNumbers::load(&store, roster))
+            .map(|roster| ClientVersions::load(&store, roster))
             .unwrap_or_default();
         Ok(Arc::new(Self {
             store,
@@ -702,34 +684,13 @@ impl Manager {
             .filter(|s| !quarantined && s.active_member(self.key.device_id()).is_some())
             .map(|s| {
                 let cache = self.peer_version_cache.lock().unwrap();
-                let authorization_current = s.roster.authorization_is_current();
                 s.roster
                     .members
                     .iter()
                     .filter(|member| !member.revoked)
                     .filter_map(|member| {
                         let device = member.device_id;
-                        let numbers = cache.get(&device).cloned().unwrap_or_default();
-                        let operating_system = sessions
-                            .get(&device)
-                            .filter(|session| {
-                                authorization_current && session.connection.close_reason().is_none()
-                            })
-                            .and_then(|session| session.operating_system.clone());
-                        if numbers.software.is_none()
-                            && numbers.data.is_none()
-                            && operating_system.is_none()
-                        {
-                            return None;
-                        }
-                        Some((
-                            device,
-                            ClientVersions {
-                                software: numbers.software,
-                                data: numbers.data,
-                                operating_system,
-                            },
-                        ))
+                        cache.get(&device).cloned().map(|report| (device, report))
                     })
                     .collect()
             })
@@ -1411,7 +1372,7 @@ impl Manager {
             .lock()
             .unwrap()
             .for_group(Some(&wire.roster.roster.group_id));
-        if versions.software.is_some() || versions.data.is_some() {
+        if versions.software.is_some() || versions.data.is_some() || versions.operating_system.is_some() {
             wire.versions = serde_json::json!(versions);
         }
         if let Some(report) = self.edit_presence.lock().unwrap().1.as_ref()
@@ -1533,7 +1494,6 @@ impl Manager {
             PeerSession {
                 initiator,
                 connection: conn,
-                operating_system: None,
                 edit_presence: None,
             },
         );
@@ -1562,18 +1522,18 @@ impl Manager {
         else {
             return;
         };
-        let report = ClientVersions::from_wire(versions);
-        session.operating_system = report.operating_system;
+        let report = ClientVersions::parse(&versions);
         session.edit_presence = serde_json::from_value(edit_presence).ok()
             .and_then(|report| PresenceLease::received(report, Instant::now()));
-        if report.software.is_none() && report.data.is_none() {
+        if report == ClientVersions::default() {
             return;
         }
         let mut cache = self.peer_version_cache.lock().unwrap();
         let previous = cache.get(&peer).cloned().unwrap_or_default();
-        let next = VersionNumbers {
+        let next = ClientVersions {
             software: report.software.or_else(|| previous.software.clone()),
             data: report.data.or_else(|| previous.data.clone()),
+            operating_system: report.operating_system.or_else(|| previous.operating_system.clone()),
         };
         if next != previous {
             cache.insert(peer, next);
