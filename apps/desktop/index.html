@@ -5,6 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f5f7fb" />
     <title>TeamManager</title>
+    <script>
+      // 在首次绘制前恢复主题，避免明暗切换时的闪烁。
+      (function () {
+        try {
+          var mode = localStorage.getItem('teammanager:theme:v1');
+          if (mode !== 'dark' && mode !== 'eye') mode = 'light';
+          document.documentElement.dataset.theme = mode;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', mode === 'dark' ? '#0f141b' : mode === 'eye' ? '#f6f1e7' : '#f5f7fb');
+        } catch (e) {
+          document.documentElement.dataset.theme = 'light';
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,11 +1,11 @@
 .tm-shell {
-  --table-blue: #2861c8;
-  --table-green: #237555;
-  --table-amber: #864d0a;
-  --table-red: #a5322b;
-  --table-neutral: #53647b;
-  --table-branch: #a9bdd9;
-  --table-focus: #3478f6;
+  --table-blue: var(--brand-3, #2861c8);
+  --table-green: var(--green-status, #237555);
+  --table-amber: var(--amber, #864d0a);
+  --table-red: var(--red, #a5322b);
+  --table-neutral: var(--muted, #53647b);
+  --table-branch: var(--line-strong, #a9bdd9);
+  --table-focus: var(--brand, #3478f6);
 }
 
 .tm-table :is(.tm-sort-row, .tt-tree-row, .archive-project-row),
@@ -19,12 +19,12 @@
 }
 
 .tm-table thead > tr > th {
-  background: #f8fafc;
-  color: #52647b;
+  background: var(--surface-2, #f8fafc);
+  color: var(--muted, #52647b);
 }
 
 .tm-table :is(.tt-tree-row[data-level="1"], .archive-project-row) > td:first-child {
-  background-image: linear-gradient(#6b97e9, #6b97e9);
+  background-image: linear-gradient(var(--brand-6, #6b97e9), var(--brand-6, #6b97e9));
   background-position: left center;
   background-size: 3px 100%;
   background-repeat: no-repeat;
@@ -37,15 +37,15 @@
 .tm-table :is(.tt-tree-title, .archive-project-row .tt-title-cell) > .tt-expand {
   position: relative;
   border-radius: 5px;
-  color: #4d6483;
+  color: var(--muted, #4d6483);
 }
 
 .tm-table .tt-expand[aria-expanded] {
-  background: #e4edfb;
+  background: var(--brand-tint-5, #e4edfb);
 }
 
 .tm-table .tt-expand[aria-expanded]:enabled:hover {
-  background: #d4e4fc;
+  background: var(--brand-tint-5, #d4e4fc);
   color: var(--table-blue);
 }
 
@@ -57,7 +57,7 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #7d95b6;
+  background: var(--line-strong, #7d95b6);
 }
 
 .tm-table .tt-tree-row:not([data-level="1"]) .tt-expand::before {
@@ -73,7 +73,7 @@
 }
 
 .tm-table .tt-tree-title > .tt-owner-path {
-  color: #586a81;
+  color: var(--brand-ink-2, #586a81);
 }
 
 .tm-table.tt-table .tt-deadline {
@@ -84,21 +84,21 @@
 }
 
 .tm-table .tt-deadline--normal {
-  color: #405c85;
-  background: #edf3fc;
-  border-color: #dfe9f9;
+  color: var(--brand-ink-2, #405c85);
+  background: var(--brand-tint-5, #edf3fc);
+  border-color: var(--brand-tint-5, #dfe9f9);
 }
 
 .tm-table .tt-deadline--soon {
   color: var(--table-amber);
-  background: #fff3d9;
-  border-color: #f5dfb4;
+  background: var(--surface-amber, #fff3d9);
+  border-color: var(--amber-line, #f5dfb4);
 }
 
 .tm-table .tt-deadline--overdue {
   color: var(--table-red);
-  background: #ffefeb;
-  border-color: #f8d8cf;
+  background: var(--surface-red, #ffefeb);
+  border-color: var(--red-line, #f8d8cf);
 }
 
 .tm-table [data-progress-tone="active"] { --table-progress-ink: var(--table-blue); }
@@ -107,14 +107,14 @@
 
 .tm-table .tt-deadline--closed {
   color: var(--table-neutral);
-  background: #f0f3f7;
-  border-color: #e5eaf1;
+  background: var(--surface, #f0f3f7);
+  border-color: var(--line-7, #e5eaf1);
 }
 
 .tm-table tr:has([data-progress-tone="done"]) .tt-deadline--closed {
   color: var(--table-green);
-  background: #e9f5ee;
-  border-color: #d7eadf;
+  background: var(--surface-green, #e9f5ee);
+  border-color: var(--green-line, #d7eadf);
 }
 
 .tm-table :is(.pt-progress-value, .tt-auto-progress > small) {
@@ -138,7 +138,7 @@
 }
 
 .tm-table.tt-table .tt-editable-cell[role="button"]:hover {
-  background: #eef4ff;
+  background: var(--brand-tint-4, #eef4ff);
 }
 
 .tm-table.tt-table .tt-editable-cell[role="button"]:focus-visible {
@@ -148,15 +148,15 @@
 
 .tm-table.tt-table :is(.tt-editable-cell.is-editing, .tt-level-editor, .tt-editor .tt-cell-editor) {
   padding: 4px;
-  background: #eef4ff;
+  background: var(--brand-tint-4, #eef4ff);
   border-radius: 7px;
   outline: 2px solid var(--table-focus);
   outline-offset: -2px;
 }
 
 .tm-table.tt-table :is(.tt-editable-cell.is-editing, .tt-level-editor, .tt-editor .tt-cell-editor):has(.tt-row-save-state.is-error) {
-  background: #fff3f0;
-  outline-color: #b93832;
+  background: var(--surface-red, #fff3f0);
+  outline-color: var(--red, #b93832);
 }
 
 .tm-table.tt-table .tt-tree-title:has(.tt-cell-editor)
@@ -173,8 +173,8 @@
 }
 
 .tm-table.tt-table :is(.tt-cell-editor, .tt-draft-row, .tt-draft-details) :is(.tm-input, .tm-select, .tm-textarea) {
-  color: #172b49;
-  border-color: #c4d5ee;
+  color: var(--brand-ink-2, #172b49);
+  border-color: var(--brand-line-3, #c4d5ee);
   border-radius: 5px;
   padding-inline: 5px;
   box-shadow: none;
@@ -191,7 +191,7 @@
 }
 
 .tm-table .tt-cell-editor > .tt-row-save-state {
-  color: #425d84;
+  color: var(--brand-ink-2, #425d84);
   font-size: 10px;
   line-height: 1.35;
 }
@@ -203,30 +203,30 @@
 }
 
 .tm-table .tt-draft-row:has(.tt-row-save-state.is-error) > td {
-  background: #fff3f0;
-  border-color: #e9a39e;
+  background: var(--surface-red, #fff3f0);
+  border-color: var(--red-soft, #e9a39e);
 }
 
 .tm-table .tt-draft-row:has(.tt-row-save-state.is-error) > td:first-child {
-  box-shadow: inset 3px 0 #b93832;
+  box-shadow: inset 3px 0 var(--red, #b93832);
 }
 
 .tm-table > tbody > .tm-sort-row:not(.tt-tree-row):hover > td,
 .tm-shell .ant-table-wrapper .ant-table-tbody > tr.ant-table-row > .ant-table-cell-row-hover {
-  background: #f5f8ff;
+  background: var(--surface-hover, #f5f8ff);
 }
 
 .tm-shell .ant-table-wrapper .ant-table .ant-table-thead > tr > th {
-  background: #f8fafc;
-  color: #52647b;
+  background: var(--surface-2, #f8fafc);
+  color: var(--muted, #52647b);
 }
 
 .tm-table .tm-badge,
 .tm-shell .ant-table-wrapper .ant-table-tbody .ant-tag {
   padding: 2px 5px;
   border-radius: 6px;
-  border: 1px solid var(--table-tag-border, #e5eaf1);
-  background: var(--table-tag-bg, #f0f3f7);
+  border: 1px solid var(--table-tag-border, var(--line-7, #e5eaf1));
+  background: var(--table-tag-bg, var(--surface, #f0f3f7));
   color: var(--table-tag-ink, var(--table-neutral));
   font-weight: 600;
   line-height: 1.4;
@@ -234,29 +234,29 @@
 
 .tm-table .tm-badge.blue,
 .tm-shell .ant-table-wrapper :is(.ant-tag-blue, .ant-tag-processing) {
-  --table-tag-border: #dfe9f9;
-  --table-tag-bg: #edf3fc;
+  --table-tag-border: var(--brand-tint-5, #dfe9f9);
+  --table-tag-bg: var(--brand-tint-5, #edf3fc);
   --table-tag-ink: var(--table-blue);
 }
 
 .tm-table .tm-badge.green,
 .tm-shell .ant-table-wrapper :is(.ant-tag-green, .ant-tag-success) {
-  --table-tag-border: #d7eadf;
-  --table-tag-bg: #e9f5ee;
+  --table-tag-border: var(--green-line, #d7eadf);
+  --table-tag-bg: var(--surface-green, #e9f5ee);
   --table-tag-ink: var(--table-green);
 }
 
 .tm-table .tm-badge.amber,
 .tm-shell .ant-table-wrapper :is(.ant-tag-orange, .ant-tag-warning) {
-  --table-tag-border: #f5dfb4;
-  --table-tag-bg: #fff3d9;
+  --table-tag-border: var(--amber-line, #f5dfb4);
+  --table-tag-bg: var(--surface-amber, #fff3d9);
   --table-tag-ink: var(--table-amber);
 }
 
 .tm-table .tm-badge.red,
 .tm-shell .ant-table-wrapper :is(.ant-tag-red, .ant-tag-error) {
-  --table-tag-border: #f8d8cf;
-  --table-tag-bg: #ffefeb;
+  --table-tag-border: var(--red-line, #f8d8cf);
+  --table-tag-bg: var(--surface-red, #ffefeb);
   --table-tag-ink: var(--table-red);
 }
 

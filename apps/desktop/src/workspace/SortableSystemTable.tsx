@@ -74,8 +74,9 @@ export function SortableSystemTable<T extends object>({orderKey,rowId,label,colu
   const data=[...(props.dataSource||[])].sort((a,b)=>(rank.get(rowId(a))??Infinity)-(rank.get(rowId(b))??Infinity));
   const sort=useRowDrag({rows:data.map(row=>({id:rowId(row),label:label(row)})),disabled:!!props.loading||editing,onMove:async(id,target,placement)=>{
     const ids=data.map(rowId).filter(key=>key!==id);ids.splice(ids.indexOf(target)+(placement==='after'?1:0),0,id);setOrder(ids);
-    try{localStorage.setItem(storageKey,JSON.stringify(ids));}catch{showInfo('顺序已调整，但本机未允许保存，重启后可能恢复原顺序。');}
-    return true;
+    const persisted=(()=>{try{localStorage.setItem(storageKey,JSON.stringify(ids));return true;}catch{return false;}})();
+    if(!persisted)showInfo('顺序已调整，但本机未允许保存，重启后可能恢复原顺序。');
+    return persisted;
   }});
   return <>{sort.status}<ConfiguredSystemTable<T> {...props} onCellEditingChange={setEditing} scope={orderKey} className={`responsive-system-table ${props.className||''}`} tableLayout="fixed" scroll={{...props.scroll,x:undefined}} rowKey={rowId} rowLabel={label} dataSource={data}
     leadingColumn={{key:'row-order',title:'',width:32,render:(_,row)=>sort.handle(rowId(row))}}

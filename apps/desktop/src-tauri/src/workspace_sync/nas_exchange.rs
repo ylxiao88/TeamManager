@@ -388,7 +388,6 @@ fn merge(
             let current: BTreeSet<_> = order.iter().collect();
             let retired: Vec<_> = queue.nas_journal.iter().filter(|key| !current.contains(key))
                 .cloned().collect();
-            changed |= !retired.is_empty();
             for key in retired {
                 queue.nas_journal.remove(&key);
                 if queue.pending.get(&key).is_some_and(|packet| packet.operation.author == peer.device_id) {

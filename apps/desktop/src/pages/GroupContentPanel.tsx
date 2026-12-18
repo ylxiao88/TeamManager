@@ -54,7 +54,7 @@ export function ClientUpdateDialog({open,admin,nasUpdates,online,installing,syst
       <Button disabled={busy} loading={pending==='folder'} onClick={()=>void run('folder',openPublishFolder)}>打开发布目录</Button>
     </>}
     {<>
-      {offer&&<Alert type="info" showIcon message={`可更新到 ${offer.version}`} description={`安装包 ${(offer.size/1024/1024).toFixed(1)} MB`}/>}
+      {offer&&<Alert type="info" showIcon title={`可更新到 ${offer.version}`} description={`安装包 ${(offer.size/1024/1024).toFixed(1)} MB`}/>}
       <Space wrap style={{marginTop:8}}>
         <Button disabled={!online||busy} loading={pending==='check'} onClick={()=>void run('check',async()=>{
           if(!await onCheck())setStatus('当前没有可用的新版客户端。');

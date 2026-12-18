@@ -139,7 +139,7 @@ export default function DispatchExecutionInput({line,data,disabled,onChange}:{
   const source=useMemo(()=>indexTaskReferences(dispatchTaskGroups(data.projects,data.tasks)),[data.projects,data.tasks]);
   const {field,suggestions}=useTaskReferenceEditor<HTMLTextAreaElement>({line,source,disabled,onChange});
   return <div className="tt-inline-mention">
-    <textarea {...field} className="tm-input" rows={1} autoFocus disabled={disabled} maxLength={7600}
+    <textarea {...field} className="tm-input" rows={1} autoFocus disabled={disabled} maxLength={5000}
       aria-label="交办执行情况" placeholder="输入执行情况，或用 # 关联任务" onKeyDown={event=>{
         field.onKeyDown(event);
         if(!event.defaultPrevented&&!event.nativeEvent.isComposing&&event.key==='Enter'&&!event.shiftKey){event.preventDefault();event.currentTarget.form?.requestSubmit();}

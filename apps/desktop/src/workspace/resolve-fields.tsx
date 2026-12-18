@@ -1,14 +1,15 @@
-import {Button,Modal} from 'antd';
+import {App as AntApp,Button} from 'antd';
 import {mergeLines} from './edit-recovery';
 
+type AppModal=ReturnType<typeof AntApp.useApp>['modal'];
 type Difference={key:string;field:string;before:unknown;current:unknown;mine:unknown};
 const show=(v:unknown)=>v==null||v===''?'（空）':typeof v==='string'?v:JSON.stringify(v);
-export function resolveFields(changes:Difference[]){
+export function resolveFields(changes:Difference[],modal:AppModal){
   return new Promise<'latest'|'cancel'|Record<string,unknown>>(resolve=>{
     const merged:Record<string,unknown>={};
     let selection:'latest'|'cancel'|Record<string,unknown>='cancel';
     const finish=(result:'latest'|Record<string,unknown>)=>{selection=result;dialog.destroy();};
-    const dialog=Modal.confirm({
+    const dialog=modal.confirm({
       title:'同一字段已被修改',width:620,centered:true,maskClosable:false,
       content:<div data-preserve-table-draft className="tm-edit-conflicts">
         {changes.map(({key,field,before,current,mine})=>{

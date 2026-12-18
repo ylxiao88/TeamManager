@@ -185,6 +185,11 @@ type workspaceSync struct {
 	archive    *workspaceArchive
 	needsSync  bool
 	pending    chan struct{}
+	// 成员名单按 peers.json 的 mtime/大小失效缓存，避免每个请求重复读取解析，
+	// 同时保证名单变更立即生效。
+	membersMu   sync.Mutex
+	membersInfo os.FileInfo
+	membersList map[string]bool
 }
 
 func newWorkspaceSync(backups, admin, rawAccounts string, accounts map[string]accountCredentials, archives ...*workspaceArchive) (*workspaceSync, error) {
@@ -214,7 +219,7 @@ func newWorkspaceSync(backups, admin, rawAccounts string, accounts map[string]ac
 		return nil, errors.New("TM_SYNC_ACCOUNTS must include the workspace administrator device")
 	}
 	dir := filepath.Join(backups, ".workspace-sync")
-	s := &workspaceSync{admin: admin, accounts: registered, root: backups, directory: dir, path: filepath.Join(dir, "state.json"), pending: make(chan struct{}, 4)}
+	s := &workspaceSync{admin: admin, accounts: registered, root: backups, directory: dir, path: filepath.Join(dir, "state.json"), pending: make(chan struct{}, 16)}
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("create workspace sync directory: %w", err)
 	}
@@ -466,7 +471,7 @@ func (s *workspaceSync) exchange(w http.ResponseWriter, r *http.Request, account
 			http.Error(w, "Missing device digest", 401)
 			return
 		}
-		if _, err := hex.Decode(digest[:], []byte(hexDigest)); err != nil || !s.verifyRequest(r, group, digest) {
+		if _, err := hex.Decode(digest[:], []byte(hexDigest)); err != nil {
 			http.Error(w, "Device authentication failed", 401)
 			return
 		}
@@ -490,8 +495,13 @@ func (s *workspaceSync) exchange(w http.ResponseWriter, r *http.Request, account
 	}
 	var body io.Reader = http.MaxBytesReader(w, r.Body, maxSyncRequest)
 	if signed != "" {
+		// 先读取并校验消息体，再消费一次性 nonce：截断或畸形的请求不应烧掉挑战。
 		raw, err := io.ReadAll(body)
 		if err != nil || sha256.Sum256(raw) != digest {
+			http.Error(w, "Device authentication failed", 401)
+			return
+		}
+		if !s.verifyRequest(r, group, digest) {
 			http.Error(w, "Device authentication failed", 401)
 			return
 		}

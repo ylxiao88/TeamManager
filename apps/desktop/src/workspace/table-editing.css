@@ -1,17 +1,17 @@
 .tt-editable-cell[data-table-selected]:not(.is-editing) {
-  outline: 2px solid #3972d7;
+  outline: 2px solid var(--brand-3, #3972d7);
   outline-offset: -2px;
 }
 
 .tt-editable-cell.is-editing {
-  box-shadow: inset 0 0 0 1px #91b5ee;
+  box-shadow: inset 0 0 0 1px var(--brand-6, #91b5ee);
 }
 
 .tm-project-progress .pt-progress { width:100%; min-width:32px; }
 .tm-project-progress .tm-secondary { display:block; margin-top:0; white-space:nowrap; font-size:10px; line-height:15px; }
 .tm-project-progress .tm-secondary:has(+ .tm-reset-progress) { display:none; }
-.tm-project-progress .tm-reset-progress { display:block; margin:0 auto; border:0; background:transparent; padding:0; font-size:11px; line-height:15px; white-space:nowrap; color:#2456b2; cursor:pointer; }
-.tm-project-progress .tm-reset-progress:disabled { color:#667085; cursor:not-allowed; }
+.tm-project-progress .tm-reset-progress { display:block; margin:0 auto; border:0; background:transparent; padding:0; font-size:11px; line-height:15px; white-space:nowrap; color:var(--brand-3, #2456b2); cursor:pointer; }
+.tm-project-progress .tm-reset-progress:disabled { color:var(--muted-2, #667085); cursor:not-allowed; }
 .tm-project-progress .pt-progress { grid-template-columns: minmax(0,1fr); gap:0; padding:0; }
 .tm-project-progress .pt-progress .ant-slider { margin:4px 5px; }
 .tm-project-progress .pt-progress-value { text-align:center; }

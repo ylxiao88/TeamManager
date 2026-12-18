@@ -1,9 +1,9 @@
 .tm-personal-stat {
   min-width: 0;
   padding: 10px 12px;
-  border: 1px solid #e6ebf3;
+  border: 1px solid var(--canvas-2, #e6ebf3);
   border-radius: 8px;
-  background: #f6f8fc;
+  background: var(--surface-3, #f6f8fc);
   text-align: start;
   font: inherit;
   cursor: pointer;
@@ -11,13 +11,13 @@
 
 .tm-personal-stat:hover,
 .tm-personal-stat[aria-pressed="true"] {
-  border-color: #b0cbf6;
-  background: #edf4ff;
+  border-color: var(--brand-6, #b0cbf6);
+  background: var(--brand-tint-3, #edf4ff);
 }
 
 .tm-personal-stat:focus-visible,
 .tm-personal-drilldown h3:focus-visible {
-  outline: 2px solid #2463d4;
+  outline: 2px solid var(--brand-2, #2463d4);
   outline-offset: 2px;
 }
 
@@ -30,20 +30,20 @@
 
 .tm-personal-stat-label {
   justify-content: space-between;
-  color: #526074;
+  color: var(--muted, #526074);
   font-size: 12px;
 }
 
 .tm-personal-stat-label svg {
   flex: none;
-  color: #456790;
+  color: var(--brand-ink-2, #456790);
 }
 
 .tm-personal-stat-total {
   flex-wrap: wrap;
   align-items: baseline;
   margin-top: 4px;
-  color: #182230;
+  color: var(--ink-strong, #182230);
   font-size: 22px;
   font-weight: 650;
 }
@@ -66,7 +66,7 @@
 }
 
 .tm-personal-drilldown .tm-personal-list-record:hover strong {
-  color: #182230;
+  color: var(--ink-strong, #182230);
 }
 
 .dispatch-overview.dispatch-collapsed {
@@ -91,12 +91,12 @@
   gap: 4px 16px;
   margin: 0;
   padding: 0;
-  color: #526074;
+  color: var(--muted, #526074);
   font-size: 12px;
   list-style: none;
 }
 
 .dispatch-team-summary strong {
-  color: #17355f;
+  color: var(--brand-ink-2, #17355f);
   font-variant-numeric: tabular-nums;
 }

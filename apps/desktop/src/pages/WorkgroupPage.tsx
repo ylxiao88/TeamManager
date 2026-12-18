@@ -10,7 +10,7 @@ import {MembersPage} from "./MembersPage";
 import {SortableSystemTable,type SystemColumn} from "../workspace/SortableSystemTable";
 import {CellText} from "../workspace/TableTextPreview";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Card, Collapse, Descriptions, Form, Input, InputNumber, Modal, Space, Tag, Typography, message } from "antd";
+import { Alert, App as AntApp, Button, Card, Collapse, Descriptions, Form, Input, InputNumber, Modal, Space, Tag, Typography } from "antd";
 import { createWorkgroup, getNetworkDiagnostics, getWorkgroupInvitation, getWorkgroupStatus, joinWorkgroup, openLogDirectory, refreshWorkgroupEntry, revokeWorkgroupDevice, rotateWorkgroupKey, startWorkgroup, stopWorkgroup } from "../api/workgroup";
 import type { NetworkDiagnostics, NetworkInterfaceDiagnostic, WorkgroupDevice, WorkgroupInvitation, WorkgroupStatus,Device } from "../api/types";
 import { ManualConnectionPanel } from "./NetworkPage";
@@ -45,6 +45,7 @@ type ClaimPerson = (personId: string, revision: number) => Promise<boolean>;
 
 export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,snapshot,sharedSnapshot,workspaceBusy,bindLocalPerson,bindSharedPerson,claimSharedPerson,sharedEnabled,onPeople,onWorkspaceRefresh,onOpenShared,nasStatus,onNasChange,onNasRefresh}:{clientVersion:string;availableVersion?:string;pendingUploads?:number;snapshot:Snapshot;sharedSnapshot:SharedData|null;workspaceBusy:boolean;bindLocalPerson:BindPerson;bindSharedPerson:BindPerson;claimSharedPerson?:ClaimPerson;sharedEnabled:boolean|null;onPeople?:()=>void;onWorkspaceRefresh:()=>void;onOpenShared:(snapshot:SharedData)=>void;nasStatus:NasStatus|null;onNasChange:(status:NasStatus)=>void;onNasRefresh:()=>void}) {
   const [legacyRevision,setLegacyRevision]=useState(0);
+  const {modal,message:appMessage}=AntApp.useApp();
   const [devices,setDevices]=useState<Device[]>([]),[devicesError,setDevicesError]=useState("");
   const [status, setStatus] = useState<WorkgroupStatus | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -105,10 +106,10 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
       setStatus(await operation());
       setLoadError("");
       onWorkspaceRefresh();
-      message.success(success);
+      appMessage.success(success);
       return true;
     } catch (error) {
-      message.error((error as Error).message || "操作失败");
+      appMessage.error((error as Error).message || "操作失败");
       await reload();
       return false;
     } finally {
@@ -117,7 +118,7 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
   };
 
   const showInvitation = (invitation: WorkgroupInvitation, rotated = false) => {
-    Modal.info({
+    modal.info({
       title: rotated ? "新邀请密钥" : "工作组邀请",
       okText: "完成",
       content: <Space direction="vertical" style={{ width: "100%" }}>
@@ -131,18 +132,18 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
   const getInvitation = async () => {
     setBusy(true);
     try { showInvitation(await getWorkgroupInvitation()); }
-    catch (error) { message.error((error as Error).message || "获取邀请失败"); }
+    catch (error) { appMessage.error((error as Error).message || "获取邀请失败"); }
     finally { setBusy(false); }
   };
 
-  const rotateKey = () => Modal.confirm({
+  const rotateKey = () => modal.confirm({
     title: "旋转邀请密钥？",
     content: "旧密钥将不能用于新设备入组；已经加入的设备仍可继续连接。",
     okText: "旋转密钥", cancelText: "取消", okButtonProps: { danger: true },
     onOk: async () => {
       setBusy(true);
       try { showInvitation(await rotateWorkgroupKey(), true); await reload(); }
-      catch (error) { message.error((error as Error).message || "旋转密钥失败"); }
+      catch (error) { appMessage.error((error as Error).message || "旋转密钥失败"); }
       finally { setBusy(false); }
     },
   });
@@ -179,7 +180,7 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
       if (status?.role !== "admin") return <Typography.Text type="secondary">由管理员管理</Typography.Text>;
       if (protectedDevice) return <Typography.Text type="secondary">不可撤销</Typography.Text>;
       if (device.revoked) return <Typography.Text type="secondary">已撤销</Typography.Text>;
-      return <Button type="link" danger disabled={busy} onClick={() => Modal.confirm({
+      return <Button type="link" danger disabled={busy} onClick={() => modal.confirm({
         title: `撤销设备“${device.display_name}”？`,
         content: "收到撤销名单的设备会断开并拒绝该设备再次连接。尚未收到撤销名单的设备仍可能按旧名单通信。",
         okText: "撤销设备", cancelText: "取消", okButtonProps: { danger: true },
@@ -214,9 +215,9 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
       setLoadError("");
       setEntryOpen(false);
       entryForm.resetFields();
-      message.success("连接入口已更新");
+      appMessage.success("连接入口已更新");
     } catch (error) {
-      message.error((error as Error).message || "更新连接入口失败");
+      appMessage.error((error as Error).message || "更新连接入口失败");
       await reload();
     } finally {
       setEntryBusy(false);
@@ -245,7 +246,7 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
       await reload();
       onWorkspaceRefresh();
     } catch (error) {
-      message.error((error as Error).message || "无法切换通信状态");
+      appMessage.error((error as Error).message || "无法切换通信状态");
       onNasRefresh();
     } finally { setPauseBusy(null); }
   };
@@ -300,7 +301,7 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
           <NetworkErrorAlert title="网络诊断读取失败" detail={diagnosticsError}/>
           <NetworkErrorAlert title="网卡检查不完整" detail={diagnostics?.inspection_error}/>
           <NetworkErrorAlert title="日志记录异常" detail={diagnostics?.logging_error}/>
-          <Space wrap className="table-note"><Button onClick={() => void refreshDiagnostics()} loading={diagnosticsBusy}>刷新诊断</Button><Button disabled={!diagnostics?.log_directory} onClick={() => void openLogDirectory().catch(error => message.error((error as Error).message || "打开日志目录失败"))}>打开日志目录</Button></Space>
+          <Space wrap className="table-note"><Button onClick={() => void refreshDiagnostics()} loading={diagnosticsBusy}>刷新诊断</Button><Button disabled={!diagnostics?.log_directory} onClick={() => void openLogDirectory().catch(error => appMessage.error((error as Error).message || "打开日志目录失败"))}>打开日志目录</Button></Space>
           {diagnostics && <>
             <Descriptions size="small" column={{ xs: 1, sm: 2 }}>
               <Descriptions.Item label="IPv6 默认路由">{diagnostics.ipv6_default_route === null ? "未能检查" : diagnostics.ipv6_default_route ? "存在" : "不存在"}</Descriptions.Item>
@@ -325,7 +326,7 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
       </div>}
     </Modal>
     <NetworkErrorAlert type="error" title="无法读取工作组状态" detail={loadError} action={<Button size="small" onClick={() => void reload()}>重试</Button>}/>
-    {!status && !loadError && <Alert type="info" showIcon message="正在读取连接状态…" />}
+    {!status && !loadError && <Alert type="info" showIcon title="正在读取连接状态…" />}
     <NetworkErrorAlert title="最近一次连接错误" detail={status?.last_error}/>
     <Card className="surface-card" title={status?.configured ? status.name : "工作组连接状态"} extra={status?.configured ? <Tag color={status.role === "admin" ? "blue" : "default"}>{status.role === "admin" ? "管理员" : "成员"}</Tag> : undefined}>
       <div className="diagnostic-stages">

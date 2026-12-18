@@ -175,11 +175,22 @@ async fn read(s: &mut Stream) -> Result<(u8, Vec<u8>)> {
 async fn read_body(s: &mut Stream, kind: u8) -> Result<(u8, Vec<u8>)> {
     timeout(Duration::from_secs(5), async {
         let a = s.read_u8().await?;
-        let n = if a < 128 {
-            a as usize
-        } else {
-            (a & 127) as usize + 128 * s.read_u8().await? as usize
-        };
+        let mut n: usize = 0;
+        let mut shift = 0u32;
+        let mut bytes = 0;
+        loop {
+            let byte = if bytes == 0 { a } else { s.read_u8().await? };
+            bytes += 1;
+            n |= ((byte & 127) as usize) << shift;
+            if byte & 128 == 0 {
+                break;
+            }
+            shift += 7;
+            if bytes >= 4 {
+                // MQTT 变长整数最多 4 字节；仍有延续位说明帧格式错误。
+                return Err(invalid());
+            }
+        }
         if n > 4096 {
             return Err(invalid());
         }
@@ -235,16 +246,22 @@ async fn connect(pairs: &[Pair], source: Option<IpAddr>) -> Result<Stream> {
     if read(&mut s).await? != (0x20, vec![0, 0]) {
         return Err(invalid());
     }
-    let mut sub = vec![0, 1];
-    for p in pairs {
-        string(&mut sub, &p.rx.topic);
-        sub.push(0)
-    }
-    send(&mut s, 0x82, &sub).await?;
-    let mut ack = vec![0, 1];
-    ack.resize(pairs.len() + 2, 0);
-    if read(&mut s).await? != (0x90, ack) {
-        return Err(invalid());
+    // 每个订阅帧受 send 的 4608 字节上限约束：每对 topic 占 2+64+1=67 字节。
+    // 设备数上限为 MAX_MEMBERS(128)，单帧最多 68 对，超过会整帧被拒；分批订阅。
+    const MAX_SUBSCRIBE_PAIRS: usize = 64;
+    for (batch, chunk) in pairs.chunks(MAX_SUBSCRIBE_PAIRS).enumerate() {
+        let packet_id = (batch as u16 + 1).to_be_bytes();
+        let mut sub = packet_id.to_vec();
+        for p in chunk {
+            string(&mut sub, &p.rx.topic);
+            sub.push(0)
+        }
+        send(&mut s, 0x82, &sub).await?;
+        let mut ack = packet_id.to_vec();
+        ack.resize(2 + chunk.len(), 0);
+        if read(&mut s).await? != (0x90, ack) {
+            return Err(invalid());
+        }
     }
     Ok(s)
 }

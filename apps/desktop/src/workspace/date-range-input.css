@@ -29,11 +29,11 @@
   margin: 0;
   padding: 12px;
   overflow: auto;
-  border: 1px solid var(--line, #e0e6ed);
+  border: 1px solid var(--line, var(--line-5, #e0e6ed));
   border-radius: 12px;
-  background: #fff;
-  color: #1c2a42;
-  box-shadow: 0 8px 28px #172c5526;
+  background: var(--surface, #fff);
+  color: var(--brand-ink-2, #1c2a42);
+  box-shadow: 0 8px 28px var(--sh-172c5526, #172c5526);
   font: 13px/1.4 system-ui, sans-serif;
   white-space: normal;
 }
@@ -70,7 +70,7 @@
 }
 
 .tm-date-range-panel button:hover {
-  background: #edf3ff;
+  background: var(--brand-tint-5, #edf3ff);
 }
 
 .tm-date-range-panel button:disabled {
@@ -84,7 +84,7 @@
 
 .tm-date-range-weekday,
 .tm-date-range-footer {
-  color: #53647c;
+  color: var(--muted, #53647c);
   font-size: 11px;
 }
 
@@ -94,28 +94,28 @@
 
 .tm-date-range-day.is-in-range {
   border-radius: 2px;
-  background: #edf3ff;
+  background: var(--brand-tint-5, #edf3ff);
 }
 
 .tm-date-range-day[aria-current="date"] {
-  color: #245bc7;
+  color: var(--brand-3, #245bc7);
   font-weight: 650;
 }
 
 .tm-date-range-day[aria-pressed="true"],
 .tm-date-range-day[aria-pressed="true"]:hover {
-  background: #3466d8;
-  color: #fff;
+  background: var(--brand-3, #3466d8);
+  color: var(--on-brand, #fff);
 }
 
 .tm-date-range-footer {
   flex-wrap: wrap;
   min-height: 28px;
-  border-top: 1px solid var(--line, #e0e6ed);
+  border-top: 1px solid var(--line, var(--line-5, #e0e6ed));
   padding-top: 4px;
 }
 
 .tm-date-range-footer button {
-  color: #245bc7;
+  color: var(--brand-3, #245bc7);
   padding: 0 4px;
 }

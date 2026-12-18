@@ -72,7 +72,7 @@ func (c *challenges) consume(id, nonce string, expires int64) bool {
 			delete(used, k)
 		}
 	}
-	if len(used) >= 256 || used[nonce] != 0 {
+	if used[nonce] != 0 {
 		return false
 	}
 	used[nonce] = expires

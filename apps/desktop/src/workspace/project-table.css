@@ -7,7 +7,7 @@
   padding-block:0;
 }
 .pt-table .pt-priority {
-  color:#52647b;
+  color:var(--muted, #52647b);
   white-space:nowrap;
 }
 .pt-table .tt-draft-row .pt-description-input {

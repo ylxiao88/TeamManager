@@ -15,6 +15,7 @@ import UserAvatar from "./UserAvatar";
 import PersonalOverview from "./PersonalOverview";
 import WorkReminders from './WorkReminders';
 import {buildWorkReminders} from './work-reminders';
+import ThemeToggle from './ThemeToggle';
 import {teamTaskDeadlines,todayInShanghai} from "./task-deadline";
 import {useDeadlineToday} from "./TaskDeadline";
 import {WorkspaceFieldRuntime} from './TableFieldSource';
@@ -31,7 +32,7 @@ import {confirmAction,showInfo} from "./dialogs";
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Undo2, Redo2, Archive, ArrowDown, ArrowLeft, ArrowUp, Bell, PanelLeftClose, PanelLeftOpen, Check, ChevronRight, Download, FileText, FolderKanban, ListTodo, LoaderCircle, Megaphone, MessageSquare, Plus, RefreshCw, Search, Settings2, ShoppingCart, Users, X } from "lucide-react";
-import {Alert,Button,Modal as AntModal} from 'antd';
+import {Alert,App as AntApp,Button,Modal as AntModal} from 'antd';
 import type { Activity as ActivityItem, Person, Project, Procurement, ProcurementStep, Snapshot, Task } from "./model";
 import { DEFAULT_STEPS, PRIORITY, PROJECT_STATUS, TASK_STATUS, emptyWorkspace, projectProgress } from "./model";
 import TaskTable from "./TaskTable";
@@ -142,6 +143,8 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
   const setInstalling=(value:boolean)=>{installingRef.current=value;setInstallingState(value);};
   const personForDevice=(device:string)=>sharedData?.data.people.find(person=>person.id===devicePersonId(sharedData.data,device));
   const localPerson=personForDevice(initial.viewer.userId||'');
+  // 使用 App 上下文弹窗，确保 Modal/message 跟随 ConfigProvider 的明暗主题。
+  const {modal: appModal}=AntApp.useApp();
   const rosterAllowsDispatch=!!groupStatus?.local_member_id&&!groupStatus.quarantined
     &&(groupStatus.authorization_does_not_expire||(groupStatus.expires_at_ms??0)>Date.now());
   const dispatchReadable=!dispatchAccessDenied&&!!sharedData?.dispatches&&rosterAllowsDispatch
@@ -277,7 +280,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
       const selection=input instanceof HTMLTextAreaElement||input instanceof HTMLInputElement
         ?{input,start:input.selectionStart,end:input.selectionEnd}:null;
       let cancelled=false;
-      return await new Promise<boolean>(resolve=>AntModal.confirm({
+      return await new Promise<boolean>(resolve=>appModal.confirm({
         title:closing?'还有未保存的编辑，确定关闭？':'重新读取工作台数据？',
         content:<div data-preserve-table-draft>
           {closing&&session.readActive().length>0&&<><textarea aria-label="未保存的原文" readOnly style={{width:'100%'}} value={session.readActive().map(session.text).join('\n')}/><Button onClick={async()=>showInfo(await session.copy()?'已复制':'请选中原文手动复制')}>复制原文</Button></>}
@@ -504,7 +507,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     const rebase=async(latest:SharedData,peer:boolean,peerView?:OfflineWorkspace|null,
       plan=base&&planEditRetry(base.data,latest.data,action,payload))=>{
       if(!plan)throw Object.assign(new Error('记录已改变'),{code:'conflict'});
-      const choice=plan.conflicts.length?await resolveFields(plan.conflicts):{};
+      const choice=plan.conflicts.length?await resolveFields(plan.conflicts,appModal):{};
       if(choice==='cancel')throw Object.assign(new Error('未提交，输入已保留'),{code:'conflict'});
       if(peerView)setOffline(peerView);
       const resolved={...plan.payload,...(choice==='latest'?Object.fromEntries(plan.conflicts.map(c=>[c.key,c.current])):choice)};
@@ -586,7 +589,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
           throw new Error('本机修改尚未同步，请等自动同步完成后再操作。');
         const verb=forward?'重做':'撤销';
         const show=(v:unknown)=>v==null||v===''?'（空）':typeof v==='string'?v:JSON.stringify(v);
-        const accepted=await new Promise<boolean>(resolve=>AntModal.confirm({
+        const accepted=await new Promise<boolean>(resolve=>appModal.confirm({
           title:verb+candidate.title+'修改',centered:true,
           content:<div className="tm-edit-conflicts">
             <p>此操作将同步给团队。其他成员可能也提交了相同的值，请核对后再保存。</p>
@@ -879,6 +882,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
         <button type="button" className="tm-iconbtn tm-collapse-nav" aria-expanded={!compact} aria-label={compact?"展开导航":"收起导航"} title={compact?"展开导航":"收起导航"} onClick={toggleNav}>{compact?<PanelLeftOpen size={17}/>:<PanelLeftClose size={17}/>}</button><div className="tm-actions">
           <button type="button" className="tm-iconbtn" aria-label="撤销" title={'撤销'+(undo?.title??'')+' Ctrl+Z'} disabled={!undoAvailable||!undo} onClick={()=>void applyUndo()}><Undo2 size={16}/></button>
           <button type="button" className="tm-iconbtn" aria-label="重做" title={'重做'+(redo?.title??'')+' Ctrl+Y / Ctrl+Shift+Z'} disabled={!undoAvailable||!redo} onClick={()=>void applyUndo(true)}><Redo2 size={16}/></button>
+          <ThemeToggle/>
           <button type="button" className="tm-iconbtn" title="全局定位 Ctrl+K" aria-label="全局定位" onMouseDown={event=>event.preventDefault()} onClick={showLocator}><Search size={16}/></button><button type="button" className="tm-button ghost tm-sync-button" data-sync-tone={syncStatus.tone} aria-label="数据同步" title={syncStatus.detail} disabled={!canOpenCollaboration} onClick={()=>setCollaborationPanel('offline')}><RefreshCw size={15} aria-hidden/><span aria-live="polite">{saveLabel}</span></button>{groupStatus?.configured&&<button className="tm-iconbtn" title="软件更新" aria-label="软件更新" onClick={()=>setUpdateOpen(true)} disabled={busy||tableDraftActive||!!modal}><Download size={16}/></button>}{groupStatus?.configured&&<button className="tm-iconbtn" title="组内留言" aria-label="组内留言" disabled={!canOpenCollaboration} onClick={()=>setCollaborationPanel('messages')}><MessageSquare size={16}/></button>}{localPerson&&<button className="tm-iconbtn tm-notification" title="提醒" aria-label={`提醒，${unread} 条未读提及，${deadlines.overdue.length} 项逾期，${deadlines.soon.length} 项临期，${reminders.groups.accept.length} 项待承接，${reminders.groups.review.length} 项待确认`} disabled={!canOpenCollaboration} onClick={openReminders}><Bell size={16}/>{reminderCount>0&&<small>{reminderCount>99?"99+":reminderCount}</small>}</button>}</div></header>
       {installing&&<div className="tm-warning" role="status">正在准备安装，请稍候。</div>}
       <div ref={contentRef} className="tm-content" inert={installing} {...tableEditingEvents}>
@@ -909,7 +913,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
           <div key={d.id} className="tm-warning">
             <strong>本机草稿</strong>　{new Date(d.updatedAt).toLocaleString()}　{drafts.text(d).slice(0,48)}
             <Button disabled={busy||tableDraftActive} onClick={()=>restoreDraft(d)}>恢复编辑</Button>
-            <Button onClick={async()=>{if(!await drafts.copy(d.id))AntModal.info({title:'复制原文',content:<textarea readOnly value={drafts.text(d)}/>});else setNotice('已复制');}}>复制原文</Button>
+            <Button onClick={async()=>{if(!await drafts.copy(d.id))appModal.info({title:'复制原文',content:<textarea readOnly value={drafts.text(d)}/>});else setNotice('已复制');}}>复制原文</Button>
             <Button danger onClick={async()=>{if(await confirmAction('放弃这条本机草稿？'))drafts.discard(d.id);}}>放弃</Button>
           </div>)}
         {(needsRefresh||activeDraft&&activeDraft.revision!==snapshot.revision)&&<div className="tm-warning" role="status">
@@ -980,7 +984,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
         const cell={table:field.table,id:field.recordId,field:key,childId:field.path[1]?.startsWith('@')?field.path[1].slice(1):undefined,
           before:field.before,after:field.local};
         if(!cellEdit(snapshot.data,cell,field.local)){setNotice('请前往原记录重新编辑');return;}
-        const choice=await resolveFields([{key,field:cellNames[key]??key,before:field.before,current:field.team,mine:field.local}]);
+        const choice=await resolveFields([{key,field:cellNames[key]??key,before:field.before,current:field.team,mine:field.local}],appModal);
         if(choice==='cancel')return;
         if(choice==='latest'){
           await write(async()=>{await runSharedMutation(()=>call('accept_workspace_team_value',{id:edit.id,revision:snapshot.revision}));

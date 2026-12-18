@@ -1,11 +1,12 @@
 import {useEffect,useState} from 'react';
-import {Button,Modal} from 'antd';
+import {App as AntApp,Button,Modal} from 'antd';
 import type {Snapshot} from './model';
 import {cellEdit} from './cell-history';
 import {fields} from './edit-recovery';
 
 type Target={table:string;id:string;field?:string;childId?:string};
 export function CellTimeline({snapshot,taskId,busy,act}:{snapshot:Snapshot;taskId?:string;busy:boolean;act:(action:string,payload:Record<string,unknown>,revision:number)=>Promise<boolean>}){
+  const {modal}=AntApp.useApp();
   const [target,setTarget]=useState<Target|null>(null);
   const [menu,setMenu]=useState<{anchor:HTMLElement;x:number;y:number;target:Target}|null>(null);
   useEffect(()=>{
@@ -30,7 +31,7 @@ export function CellTimeline({snapshot,taskId,busy,act}:{snapshot:Snapshot;taskI
     return ()=>{document.removeEventListener('contextmenu',context,true);document.removeEventListener('click',clear);
       document.removeEventListener('scroll',clear,true);document.removeEventListener('keydown',key);};
   },[taskId]);
-  if(menu)return <div role="menu" style={{position:'fixed',background:'white',boxShadow:'0 3px 18px #22334430',borderRadius:8,padding:6,display:'grid',zIndex:2000,left:Math.max(0,Math.min(menu.x,window.innerWidth-155)),top:Math.max(0,Math.min(menu.y,window.innerHeight-130))}}>
+  if(menu)return <div role="menu" style={{position:'fixed',background:'var(--surface, #fff)',boxShadow:'0 3px 18px var(--sh-22334430, #22334430)',borderRadius:8,padding:6,display:'grid',zIndex:2000,left:Math.max(0,Math.min(menu.x,window.innerWidth-155)),top:Math.max(0,Math.min(menu.y,window.innerHeight-130))}}>
     <Button role="menuitem" type="text" onClick={()=>setTarget(menu.target)}>单元格历史</Button>
     <Button role="menuitem" type="text" onClick={()=>setTarget({table:menu.target.table,id:menu.target.id})}>记录时间线</Button>
     <Button role="menuitem" type="text" onClick={()=>menu.anchor.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,detail:471,clientX:menu.x,clientY:menu.y}))}>更多行操作</Button>
@@ -45,7 +46,7 @@ export function CellTimeline({snapshot,taskId,busy,act}:{snapshot:Snapshot;taskI
     return <section key={JSON.stringify([activity.id,cell.childId,cell.field])}>
       <strong>{fields[cell.field]??cell.field}</strong>　{activity.actor} · {new Date(activity.at).toLocaleString()} · {activity.source??'工作组'}
       <div>修改前　{display(cell.before)}</div><div>修改后　{display(cell.after)}</div>
-      <Button size="small" disabled={busy} onClick={()=>Modal.confirm({title:'恢复此字段的修改前值？',
+      <Button size="small" disabled={busy} onClick={()=>modal.confirm({title:'恢复此字段的修改前值？',
         content:'将以新修改提交，其他字段保持当前值。',okText:'确认恢复',cancelText:'取消',
         onOk:async()=>{if(await act(edit.action,edit.payload,snapshot.revision))setTarget(null);}
       })}>恢复修改前的值</Button>

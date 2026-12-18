@@ -1,4 +1,22 @@
+; 统一安装登记中的目录写法：去掉成对引号和末尾反斜杠。
+; 旧安装包可能记录为 C:\App、C:\App\ 或 "C:\App"。
+!macro TM_NORMALIZE_PATH VAR
+  StrCpy $R5 ${VAR} 1
+  ${If} $R5 == '$\"'
+    StrCpy ${VAR} ${VAR} -1 1
+  ${EndIf}
+  StrLen $R5 ${VAR}
+  ${If} $R5 > 1
+    IntOp $R5 $R5 - 1
+    StrCpy $R5 ${VAR} 1 $R5
+    ${If} $R5 == '\'
+      StrCpy ${VAR} ${VAR} -1
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro TM_UPGRADE_FUNCTIONS
+
 Function LockInstallation
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\${BUNDLEID}-setup") p.r0 ?e'
   Pop $1
@@ -17,25 +35,50 @@ Function UseExistingInstallation
   ReadRegStr $R2 SHCTX "${UNINSTKEY}" "DisplayVersion"
   ReadRegStr $OldMainBinaryName SHCTX "${UNINSTKEY}" "MainBinaryName"
   ReadRegStr $R3 SHCTX "${UNINSTKEY}" "UninstallString"
+
+  !insertmacro TM_NORMALIZE_PATH $ExistingInstallDir
+  !insertmacro TM_NORMALIZE_PATH $R1
+  !insertmacro TM_NORMALIZE_PATH $R3
+
   ${If} "$R1$R2$OldMainBinaryName$R3" == ""
-    ; The ordinary uninstaller can leave the directory preference when keeping user data.
+    ; 没有卸载登记：全新安装，或卸载时保留用户数据留下的目录偏好。
+    ; 只有主程序仍在登记目录时才原地升级，否则按全新安装处理。
     ${If} $ExistingInstallDir == ""
     ${OrIfNot} ${FileExists} "$ExistingInstallDir\${MAINBINARYNAME}.exe"
       StrCpy $ExistingInstallDir ""
       Return
     ${EndIf}
+    StrCpy $OldMainBinaryName "${MAINBINARYNAME}.exe"
+    Goto existing_directory_ready
   ${EndIf}
 
-  ; The current-user NSIS bundle always records the directory and executable name.
+  ; 旧版安装包可能缺少目录偏好、引号或 MainBinaryName。
+  ; 优先使用仍装有主程序的目录偏好，其次 InstallLocation，最后卸载程序所在目录。
   ${If} $ExistingInstallDir == ""
-  ${OrIf} $R1 != '$\"$ExistingInstallDir$\"'
-  ${OrIf} $OldMainBinaryName != "${MAINBINARYNAME}.exe"
-  ${OrIf} $R3 != '$\"$ExistingInstallDir\uninstall.exe$\"'
-  ${OrIfNot} ${FileExists} "$ExistingInstallDir\uninstall.exe"
-  ${OrIf} $R2 == ""
+  ${OrIfNot} ${FileExists} "$ExistingInstallDir\${MAINBINARYNAME}.exe"
+    StrCpy $ExistingInstallDir $R1
+  ${EndIf}
+  ${If} $ExistingInstallDir == ""
+  ${OrIfNot} ${FileExists} "$ExistingInstallDir\${MAINBINARYNAME}.exe"
+    ${If} $R3 != ""
+      ${GetParent} "$R3" $ExistingInstallDir
+      !insertmacro TM_NORMALIZE_PATH $ExistingInstallDir
+    ${EndIf}
+  ${EndIf}
+  ${If} $ExistingInstallDir == ""
+  ${OrIfNot} ${FileExists} "$ExistingInstallDir\${MAINBINARYNAME}.exe"
     MessageBox MB_OK|MB_ICONEXCLAMATION "无法确认原安装位置。请核对 ${PRODUCTNAME} 的安装记录后重试。" /SD IDOK
     SetErrorLevel 1
     Quit
+  ${EndIf}
+
+  ${If} $OldMainBinaryName == ""
+    StrCpy $OldMainBinaryName "${MAINBINARYNAME}.exe"
+  ${EndIf}
+
+  ; 旧登记缺少 DisplayVersion 时不比较版本号，仍由下方可执行文件版本校验防止降级。
+  ${If} $R2 == ""
+    Goto existing_directory_ready
   ${EndIf}
   ; The plugin orders malformed text below every valid version.
   nsis_tauri_utils::SemverCompare "0.0.0-0" $R2
@@ -53,6 +96,8 @@ Function UseExistingInstallation
     SetErrorLevel 1
     Quit
   ${EndIf}
+
+  existing_directory_ready:
   ${If} ${FileExists} "$ExistingInstallDir\${MAINBINARYNAME}.exe"
     ; A previous upgrade can replace the program even if writing DisplayVersion fails.
     ClearErrors

@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {Alert,Button,Descriptions,Form,Input,Modal,Select,Space,Switch,Typography} from 'antd';
+import {Alert,App as AntApp,Button,Descriptions,Form,Input,Modal,Select,Space,Switch,Typography} from 'antd';
 import {backupToNasNow,clearNasSettings,saveNasSettings,retryNasSync,testNasConnection,type NasSettings,type NasStatus} from '../api/nas';
 
 export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availableVersion,pendingUploads}: {
@@ -11,6 +11,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
   onRefresh: () => void;
 }) {
   const [form] = Form.useForm<NasSettings>();
+  const {modal}=AntApp.useApp();
   const [open,setOpen] = useState(false);
   const [pending,setPending] = useState<''|'save'|'test'|'sync'|'backup'|'clear'>('');
   const [error,setError] = useState('');
@@ -109,7 +110,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
         onClick={() => void run('sync',retryNasSync)}>立即重试同步</Button>}
       {status?.backup_enabled && <Button loading={pending==='backup' || status.backup_running} disabled={!!pending || status.nas_paused || status.backup_running}
         onClick={() => void run('backup',backupToNasNow)}>立即备份</Button>}
-      {(status?.endpoint || status?.settings_error) && <Button loading={pending==='clear'} disabled={!!pending || status.backup_running} onClick={() => Modal.confirm({
+      {(status?.endpoint || status?.settings_error) && <Button loading={pending==='clear'} disabled={!!pending || status.backup_running} onClick={() => modal.confirm({
         title: '清除本机 NAS 设置？',
         content: '此设备会移除 NAS 地址和本机保存的账号凭据，并停止 NAS 工作台同步、更新检查和自动备份。NAS 上已有的数据与备份不会删除。',
         okText: '清除',

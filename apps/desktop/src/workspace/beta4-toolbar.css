@@ -25,9 +25,9 @@
 }
 .work-planning-table .tm-table-tools > .tm-button {
   color: var(--green);
-  background: #fff;
+  background: var(--surface, #fff);
   border-color: var(--line);
 }
 .work-planning-table .tm-table-tools > .tm-button:hover:not(:disabled) {
-  background: #f4f7fd;
+  background: var(--canvas-2, #f4f7fd);
 }

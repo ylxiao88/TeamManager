@@ -289,7 +289,7 @@ impl Manager {
             background: Mutex::new(None),
             generation: AtomicU64::new(0),
             admin_redial: false.into(),
-            limits: Arc::new(Semaphore::new(32)),
+            limits: Arc::new(Semaphore::new(MAX_MEMBERS)),
             rate: Mutex::new((0, 0)),
             wake: Notify::new(),
             last_error: Mutex::new(None),
@@ -1972,11 +1972,14 @@ impl Manager {
         {
             return Err(WorkgroupError::Unauthorized);
         }
+        let mut addresses = request.addresses.clone();
+        addresses.sort();
+        addresses.dedup();
         r.members.push(GroupMember {
             device_id: peer,
             member_id: request.member_id,
             name: request.display_name.clone(),
-            addresses: request.addresses.clone(),
+            addresses,
             revoked: false,
         });
         r.revision = next_revision(r.revision)?;

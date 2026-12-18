@@ -470,6 +470,17 @@ Section Install
     IfErrors registration_failed
     WriteRegStr SHCTX "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
     IfErrors registration_failed
+    ; Repair legacy or partial registration so later upgrades can find the
+    ; installation, and recreate a missing uninstaller without replacing an
+    ; existing one.
+    WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
+    WriteRegStr SHCTX "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}.exe"
+    WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
+    WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$\"$INSTDIR$\""
+    WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
+    IfFileExists "$INSTDIR\uninstall.exe" registration_done
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+    IfErrors registration_failed
     Goto registration_done
   ${EndIf}
 
