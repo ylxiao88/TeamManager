@@ -156,6 +156,34 @@ SectionEnd
     Require ((Hash $exe) -eq $higherHash) 'Refused downgrade modified the newer file'
     $results.Add('The version in the installed executable prevents rollback when the registration is stale')
 
+    # Legacy registrations from older packages: missing MainBinaryName, unquoted
+    # paths and no directory preference.
+    Copy-Item -LiteralPath $newBinary -Destination $exe -Force
+    $legacyHandle = $reg.OpenSubKey($uninstallKey, $true)
+    try {
+        [void]$legacyHandle.DeleteValue('MainBinaryName', $false)
+        $legacyHandle.SetValue('InstallLocation', $installDir)
+        $legacyHandle.SetValue('UninstallString', (Join-Path $installDir 'uninstall.exe'))
+    } finally { $legacyHandle.Dispose() }
+    $reg.DeleteSubKey($productKey, $false)
+    Require ((Install '/S /NS') -eq 0) 'Legacy registration without MainBinaryName or quotes was rejected'
+    Require ((Hash $exe) -eq (Hash $newBinary)) 'Legacy registration upgrade did not replace the executable'
+    Require ((Value $uninstallKey 'InstallLocation') -ceq ('"' + $installDir + '"')) 'Legacy upgrade did not repair InstallLocation'
+    Require ((Value $uninstallKey 'UninstallString') -ceq ('"' + (Join-Path $installDir 'uninstall.exe') + '"')) 'Legacy upgrade did not repair UninstallString'
+    Require ((Value $uninstallKey 'MainBinaryName') -eq 'tm-desktop.exe') 'Legacy upgrade did not restore MainBinaryName'
+    Require ((Value $productKey '') -eq $installDir) 'Legacy upgrade did not restore the product key'
+    $results.Add('Older registrations without MainBinaryName, quotes or directory preference upgrade and are repaired')
+
+    # Partial uninstall: uninstall record removed but the program still in the
+    # registered directory.
+    Remove-Item -LiteralPath $oldUninstaller
+    $reg.DeleteSubKey($uninstallKey, $false)
+    Require ((Install '/S /NS') -eq 0) 'A partial uninstall blocked in-place upgrade'
+    Require ((Hash $exe) -eq (Hash $newBinary)) 'Partial uninstall upgrade did not replace the executable'
+    Require (Test-Path -LiteralPath $oldUninstaller) 'Partial uninstall upgrade did not recreate the uninstaller'
+    Require ((Value $uninstallKey 'DisplayVersion') -eq $config.version) 'Partial uninstall upgrade did not restore registration'
+    $results.Add('A leftover program upgrades and restores its registration without an uninstall record')
+
     $reg.DeleteSubKey($uninstallKey, $false)
     Remove-Item -LiteralPath $exe, $oldUninstaller
     Require ((Install "/S /NS /D=$otherDir") -eq 0) 'A directory preference left after uninstall prevented reinstall'
