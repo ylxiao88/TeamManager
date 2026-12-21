@@ -75,6 +75,9 @@ impl Settings {
 
 #[derive(Default)]
 struct Runtime {
+    managed_revision: Option<u64>,
+    announced: bool,
+    profile_pending: bool,
     recovered_during_sync: bool,
     retry_at: Option<i64>,
     sync_at: Option<i64>,
@@ -134,6 +137,7 @@ pub(crate) struct NasStatus {
     paused: bool,
     nas_paused: bool,
     sync_running: bool,
+    managed: bool,
     device_auth: bool,
     probe_result: Option<ProbeResult>,
     device_id: DeviceId,
@@ -185,6 +189,7 @@ pub(crate) struct Nas {
 }
 
 struct ActiveTunnel {
+    signals: bool,
     settings: Weak<Settings>,
     forward: Arc<Forward>,
 }
@@ -295,13 +300,15 @@ fn parse_tunnel(
     Ok(Some(tunnel))
 }
 
-fn signal_options(settings:&Settings, tunnel:&TunnelSettings) -> (bool,Option<IpAddr>) {
+fn signal_options(state:&AppState, settings:&Settings, tunnel:&TunnelSettings) -> (bool,Option<IpAddr>) {
         let enabled = if cfg!(test) {
             std::env::var("TM_SOLO_SIGNALS").as_deref()==Ok("1")
+        } else if !state.nas.persistent {
+            false
         } else {
-            option_env!("TM_NAS_PUBLIC_PROFILE")
-                .and_then(|s|serde_json::from_str::<PublicProfile>(s).ok())
-                .is_some_and(|p|p.service==tunnel.device_id && p.group==settings.group_id)
+            state.workgroup.nas_profile().ok().flatten().is_some_and(|(_,p)|
+                p.is_some_and(|p|p.service==tunnel.device_id &&
+                    settings.ca_sha256==ota_package::hash(p.ca.as_bytes()).ok()))
         };
         let mut source = None;
         if cfg!(test) && enabled && std::env::var_os("TM_QA_LIVE_ROAM").is_none() {
@@ -347,10 +354,9 @@ impl Connection {
             }
             builder = builder.tls_certs_only(parse_ca(&pem)?);
             beta_device_auth = option_env!("TM_NAS_UPDATE_CHANNEL")==Some("beta") &&
-                option_env!("TM_NAS_PUBLIC_PROFILE")
-                    .and_then(|s|serde_json::from_str::<PublicProfile>(s).ok())
-                    .is_some_and(|p| p.group == settings.group_id &&
-                        settings.tunnel.as_ref().is_none_or(|t| t.device_id == p.service) &&
+                state.workgroup.nas_profile().ok().flatten()
+                    .and_then(|(_,profile)|profile)
+                    .is_some_and(|p| settings.tunnel_device()==Some(p.service) &&
                         same_ca_set(&pem, p.ca.as_bytes()));
         }
         let forward = if let Some(tunnel) = &settings.tunnel {
@@ -358,7 +364,7 @@ impl Connection {
                 // Check prospective credentials without changing the current profile or pin.
                 let ep = state.workgroup.direct_endpoint().filter(|ep| !ep.is_closed())
                     .ok_or_else(|| error("请先启动工作组直连，再验证备份权限", true))?;
-                let (enabled,source) = signal_options(&settings,tunnel);
+                let (enabled,source) = signal_options(state,&settings,tunnel);
                 Arc::new(nas_tunnel::forward_with_signals(ep, tunnel.device_id, tunnel.addresses.clone(),
                     state.workgroup.nas_inbox(), enabled.then(||state.device_key.clone()), source)
                     .await.map_err(|_|error("无法建立备份验证隧道", true))?)
@@ -739,14 +745,16 @@ impl Nas {
             *active = None;
             return Ok(None);
         };
+        let (enabled,source) = signal_options(state,settings,tunnel);
         if let Some(current) = active.as_ref()
+            && current.signals == enabled
             && current.settings.as_ptr() == Arc::as_ptr(settings)
             && current.forward.is_running()
         {
             return Ok(Some(current.forward.clone()));
         }
         *active = None;
-        let (enabled,source) = signal_options(settings,tunnel);
+        state.workgroup.nas_inbox().detach(tunnel.device_id);
         let forward = nas_tunnel::forward_with_signals(
             endpoint,
             tunnel.device_id,
@@ -759,6 +767,7 @@ impl Nas {
         .map_err(|_| error("NAS 隧道暂不可用，请检查设备标识和 UDP 入口", true))?;
         let forward = Arc::new(forward);
         *active = Some(ActiveTunnel {
+            signals: enabled,
             settings: Arc::downgrade(settings),
             forward: forward.clone(),
         });
@@ -980,6 +989,7 @@ impl Nas {
             paused: self.all_paused(),
             nas_paused: self.nas_paused(),
             sync_running: runtime.sync_running,
+            managed: runtime.managed_revision.is_some(),
             device_auth: settings.is_some_and(|s|s.password.is_empty()),
             device_id: self.device,
             settings_revision: runtime.settings_revision,
@@ -997,7 +1007,7 @@ impl Nas {
             can_backup,
             backup_running: runtime.running,
             uploaded_at_ms: runtime.uploaded_at_ms,
-            settings_error: runtime.settings_error,
+            settings_error: runtime.settings_error.or(runtime.profile_pending.then_some("本机设置已保存，工作组 NAS 配置尚未同步，正在自动重试")),
             backup_error: runtime.backup_error.clone(),
             backup_paused: runtime
                 .backup_pause
@@ -1146,6 +1156,9 @@ impl Nas {
 }
 
 
+mod profile;
+
+#[cfg(test)]
 #[derive(Deserialize, Serialize)]
 pub(crate) struct PublicProfile {
     pub group: String,
@@ -1160,6 +1173,7 @@ impl Nas {
         self.root.join(format!("no-auto-{}", self.device))
     }
 
+    #[cfg(test)]
     pub(crate) fn attach_profile(&self, state: &AppState, profile: &PublicProfile) -> IpcResult<()> {
         let Ok(_guard) = self.operation.try_lock() else {return Ok(())};
         if self.settings().is_some() || self.runtime.lock().unwrap().settings_error.is_some()
@@ -1186,24 +1200,6 @@ impl Nas {
     }
 
 }
-#[cfg(all(test,windows))]
-#[test]
-#[ignore = "export only public connection pins from local administrator"]
-fn export_profile_for_release(){
-    let admin=DeviceId::parse(&std::env::var("TM_LOCAL_ADMIN").unwrap()).unwrap();
-    let root=dirs::data_local_dir().unwrap().join("TeamManager");
-    let mut nas=Nas::new(&root,admin);
-    nas.load_credentials();
-    let s=nas.settings().unwrap();
-    let tunnel=s.tunnel.as_ref().unwrap();
-    let ca=std::fs::read_to_string(ca_path(&nas.root,s.ca_sha256.as_ref().unwrap()).unwrap()).unwrap();
-    assert_eq!(ota_package::hash(ca.as_bytes()).unwrap(),*s.ca_sha256.as_ref().unwrap());
-    parse_ca(ca.as_bytes()).unwrap();
-    let profile=PublicProfile{admin,group:s.group_id.clone(),service:tunnel.device_id,
-        addresses:tunnel.addresses.iter().map(|a|a.to_string()).collect::<Vec<_>>().join(","),ca};
-    std::fs::write(std::env::var_os("TM_PROFILE_OUT").unwrap(),serde_json::to_vec(&profile).unwrap()).unwrap();
-}
-
 fn eligible_group(state: &AppState, admin: bool) -> IpcResult<Option<String>> {
     let status = state.workgroup.status().map_err(IpcError::from)?;
     let current = status.authorization_does_not_expire
@@ -1375,10 +1371,16 @@ pub(crate) async fn save_nas_settings(
             .check_backup(state.nas.device).await?;
         Arc::try_unwrap(candidate).map_err(|_|error("请重试备份权限验证", true))?
     } else { settings };
+    if settings.workspace_sync && settings.tunnel.is_some() && eligible_group(&state,true)?.is_some()
+        && !state.nas.public_settings(&settings)?.valid() {
+        return Err(error("请仅导入 PEM 格式的公共 CA 证书，以便向成员下发",false));
+    }
     if state.nas.persistent {
         state.nas.store_credentials(&settings)?;
     }
     state.nas.apply_settings(Some(settings), false);
+    let pending = state.nas.refresh_profile_locked(&state).is_err();
+    state.nas.runtime.lock().unwrap().profile_pending = pending;
     let _ = state.nas.maintain_tunnel(&state, None).await;
     if let Some(settings) = state.nas.settings() {
         state.nas.persist_status(&settings);
@@ -1393,9 +1395,11 @@ pub(crate) async fn clear_nas_settings(state: State<'_, AppState>) -> IpcResult<
         .operation
         .try_lock()
         .map_err(|_| error("已有 NAS 操作正在进行，请稍后重试", true))?;
-    if state.nas.persistent {
+    {
         std::fs::create_dir_all(&state.nas.root).and_then(|_|std::fs::write(state.nas.disabled_path(),b"disabled"))
             .map_err(|_|error("无法停用自动接入",false))?;
+    }
+    if state.nas.persistent {
         match state
             .nas
             .entry()
@@ -1406,6 +1410,8 @@ pub(crate) async fn clear_nas_settings(state: State<'_, AppState>) -> IpcResult<
         }
     }
     state.nas.apply_settings(None, false);
+    let pending = state.nas.refresh_profile_locked(&state).is_err();
+    state.nas.runtime.lock().unwrap().profile_pending = pending;
     let _ = state.nas.maintain_tunnel(&state, None).await;
     state.nas.status(&state)
 }
@@ -1467,6 +1473,7 @@ pub(crate) async fn run_backups(app: AppHandle) {
         let mut checked = std::time::SystemTime::now();
         loop {
             tunnel_timer.tick().await;
+            let _ = state.nas.refresh_profile(&state);
             let resumed = checked.elapsed().is_ok_and(|gap| gap >= Duration::from_secs(30));
             checked = std::time::SystemTime::now();
             let current = state.nas.maintain_tunnel(&state, None).await.ok().flatten()
@@ -1493,8 +1500,6 @@ pub(crate) async fn run_backups(app: AppHandle) {
 }
 
 pub(crate) async fn run_workspace_exchanges(state: &AppState) {
-        let profile = option_env!("TM_NAS_PUBLIC_PROFILE")
-            .and_then(|raw|serde_json::from_str::<PublicProfile>(raw).ok());
         let mut wait = Duration::ZERO;
         let mut failures = 0u32;
         loop {
@@ -1508,9 +1513,6 @@ pub(crate) async fn run_workspace_exchanges(state: &AppState) {
                 },
             }
             wait = Duration::from_secs(5);
-            if state.nas.persistent && state.nas.settings().is_none() && let Some(p)=profile.as_ref() {
-                let _=state.nas.attach_profile(state,p);
-            }
             if !state.nas.sync_enabled() || state.workspace_sync_stopping.load(std::sync::atomic::Ordering::Acquire) {continue;}
             let revision = {
                 let mut rt=state.nas.runtime.lock().unwrap();
@@ -2103,7 +2105,7 @@ pub(crate) mod tests {
 #[ignore="requires the existing administrator identity and a pinned production profile"]
 async fn signed_production_readback(){
     use tm_identity::store::{KeyringKeyProvider,SecretKeyProvider};
-    let profile:PublicProfile=serde_json::from_str(option_env!("TM_NAS_PUBLIC_PROFILE").unwrap()).unwrap();
+    let profile:PublicProfile=serde_json::from_slice(&std::fs::read(std::env::var_os("TM_READBACK_PROFILE").unwrap()).unwrap()).unwrap();
     let signer=KeyringKeyProvider::team_manager_default().load().unwrap().unwrap();
     assert_eq!(signer.device_id(),profile.admin);
     let _=rustls::crypto::ring::default_provider().install_default();

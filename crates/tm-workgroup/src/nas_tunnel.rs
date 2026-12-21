@@ -167,6 +167,11 @@ pub(crate) struct BridgeTicket {
     source: SocketAddr,
 }
 impl Inbox {
+    /// Detach previous routes before replacing a configured tunnel. Outstanding
+    /// requests retain their own session until they drain.
+    pub fn detach(&self, service: DeviceId) {
+        self.0.lock().unwrap().remove(&service);
+    }
     // A candidate is only an exception to the pre-handshake source filter.
     // The NAS pin, ALPN, authorization and route must still match after TLS.
     pub(crate) fn bridge_ticket(&self, service:DeviceId, source:SocketAddr) -> Option<BridgeTicket> {
@@ -413,7 +418,7 @@ pub async fn forward_with_signals(
         addresses,
         inbox,
         enabled,
-        enabled && std::env::var("TM_NAS_IROH_RELAY").map_or(option_env!("TM_NAS_PUBLIC_PROFILE").is_some() && !cfg!(test),|v|v=="1"),
+        enabled && std::env::var("TM_NAS_IROH_RELAY").map_or(!cfg!(test),|v|v=="1"),
         move |ep| crate::rendezvous::routes(ep, source),
         exchange,
     )
@@ -669,6 +674,21 @@ async fn establish(
         tokio::select! {
             connection = async {
                 let conn=endpoint.connect(address.clone(),ALPN).await.map_err(network_error)?;
+                // Iroh can remember a healthy IP from an older profile. Require
+                // the new connection to select a configured or rediscovered path.
+                let selected = tokio::time::timeout(Duration::from_secs(2), async {
+                    while conn.close_reason().is_none() {
+                        if conn.paths().iter().any(|p| p.is_selected() && address.addrs.contains(p.remote_addr())) {
+                            return true;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    false
+                }).await.unwrap_or(false);
+                if !selected {
+                    conn.close(0u8.into(), b"obsolete NAS address");
+                    return Err(WorkgroupError::Timeout);
+                }
                 if replace.is_some() || mapped {
                     let mut stream=conn.accept_uni().await.map_err(network_error)?;
                     if stream.read_to_end(CALLBACK_READY.len()).await.map_err(network_error)?!=CALLBACK_READY {
@@ -956,6 +976,42 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn address_replacement_delivers_to_new_backend_while_old_forward_is_retained() {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let (client, _, _) = endpoint().await;
+            let (server, identity, address) = endpoint().await;
+            let stale = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let inbox = Arc::new(Inbox::default());
+            let old = forward(client.clone(), identity, vec![stale.local_addr().unwrap()], inbox.clone()).await.unwrap();
+            inbox.detach(identity);
+            let new = forward(client.clone(), identity, vec![address], inbox).await.unwrap();
+            assert!(!old.session.ptr_eq(&new.session));
+            let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let target = backend.local_addr().unwrap();
+            // Both forwards share the Iroh endpoint's authenticated address book.
+            let task = tokio::spawn(async move {
+                while let Some(incoming) = server.accept().await {
+                    tokio::spawn(async move {
+                        if let Ok(conn) = incoming.await {
+                            serve_https(conn, target, Arc::new(Semaphore::new(2))).await;
+                        }
+                    });
+                }
+            });
+            assert!(new.wait_ready(Duration::from_secs(8)).await);
+            let mut socket = TcpStream::connect(new.addr()).await.unwrap();
+            socket.write_all(b"new").await.unwrap();
+            socket.shutdown().await.unwrap();
+            let mut data = Vec::new();
+            backend.accept().await.unwrap().0.read_to_end(&mut data).await.unwrap();
+            assert_eq!(data,b"new");
+            drop((new,old));
+            client.close().await;
+            task.abort();
+        }).await.unwrap();
     }
 
     #[tokio::test]

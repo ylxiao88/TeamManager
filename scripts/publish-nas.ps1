@@ -1,4 +1,4 @@
-# Run on the trusted Windows signing host. Only the public build profile goes to Ubuntu.
+# Run on the trusted Windows signing host. Only committed sources and publisher verification metadata go to Ubuntu.
 [CmdletBinding(DefaultParameterSetName='Build')]
 param(
  [Parameter(Mandatory)][string]$Updates,
@@ -8,7 +8,7 @@ param(
  [ValidateSet('stable','beta')][string]$Channel='stable',
  [Parameter(Mandatory,ParameterSetName='Build')][ValidatePattern('^[a-f0-9]{40}$')][string]$Commit,
  [Parameter(Mandatory,ParameterSetName='Build')][ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9.-]*$')][string]$UbuntuHost,
- [Parameter(Mandatory,ParameterSetName='Build')][Parameter(ParameterSetName='Existing')][Parameter(ParameterSetName='Rollback')][string]$PublicProfile,
+ [string]$PublicProfile,
  [Parameter(Mandatory,ParameterSetName='Existing')][string]$SignedDirectory,
  [Parameter(Mandatory,ParameterSetName='Rollback')][switch]$Rollback
 )
@@ -17,7 +17,7 @@ $repo=Split-Path -Parent $PSScriptRoot
 $share=(Resolve-Path -LiteralPath $Updates).Path
 $out=Join-Path $repo "target/nas-publish/$Channel/$Version"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-$vars=@('TM_NAS_PUBLIC_PROFILE','TM_OTA_PUBLIC_KEY','TM_NAS_UPDATE_CHANNEL','TM_TEST_BUILD_LABEL','TM_INCLUDE_OFFICE_PROTOTYPE','GOOS','GOARCH','TM_SIGNED_SHA','TM_SIGNED_LINUX_SHA','TM_READBACK_SNAPSHOT','TM_READBACK_URL')
+$vars=@('TM_READBACK_PROFILE','TM_NAS_PUBLIC_PROFILE','TM_OTA_PUBLIC_KEY','TM_NAS_UPDATE_CHANNEL','TM_TEST_BUILD_LABEL','TM_INCLUDE_OFFICE_PROTOTYPE','GOOS','GOARCH','TM_SIGNED_SHA','TM_SIGNED_LINUX_SHA','TM_READBACK_SNAPSHOT','TM_READBACK_URL')
 $saved=@{}
 foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v)}
 function Assert-ReleaseExit([string]$Phase){if($LASTEXITCODE -ne 0){throw "Failed at $Phase ($LASTEXITCODE)"}}
@@ -39,9 +39,7 @@ try {
    if($actual -cne $Commit -or $dirty){throw 'Build requires a clean approved Git commit'}
    $meta=Get-Content -Raw apps/desktop/src-tauri/tauri.conf.json|ConvertFrom-Json
    if($meta.version -cne $Version){throw 'Version does not match Git'}
-   $env:TM_NAS_PUBLIC_PROFILE=(Get-Content -LiteralPath $PublicProfile -Raw).Trim()
-   $profile=$env:TM_NAS_PUBLIC_PROFILE|ConvertFrom-Json
-   if(@($profile.PSObject.Properties.Name|Where-Object {$_ -notin @('group','admin','service','addresses','ca')}).Count -or !$profile.service -or !$profile.group -or !$profile.admin -or !$profile.addresses -or !$profile.ca -or $env:TM_NAS_PUBLIC_PROFILE.Contains('PRIVATE KEY')){throw 'Expected public NAS profile only'}
+   $env:TM_NAS_PUBLIC_PROFILE=$null
    $env:TM_NAS_UPDATE_CHANNEL=$Channel
    $env:TM_TEST_BUILD_LABEL=$null
    $env:TM_INCLUDE_OFFICE_PROTOTYPE=$null
@@ -62,9 +60,7 @@ try {
    $remote=ssh.exe @sshOptions $UbuntuHost 'mktemp -d'
    Assert-ReleaseExit 'builder'
    if($remote -cnotmatch '^/tmp/tmp\.[A-Za-z0-9]+$'){throw 'Unexpected staging path'}
-   $profileFile=Join-Path $out 'profile.json'
-   [IO.File]::WriteAllText($profileFile,$env:TM_NAS_PUBLIC_PROFILE)
-   scp.exe @sshOptions $bundle $profileFile ("${UbuntuHost}:"+$remote+'/')
+   scp.exe @sshOptions $bundle ("${UbuntuHost}:"+$remote+'/')
    Assert-ReleaseExit 'stage'
    $hash=(Get-FileHash $bundle).Hash.ToLowerInvariant()
    ssh.exe @sshOptions $UbuntuHost "cd $remote && echo '$hash  source.tar.gz' | sha256sum -c - && tar xzf source.tar.gz && bash deploy/nas/build-ubuntu-client.sh $Version $Channel $Publisher"
@@ -92,7 +88,7 @@ try {
  $opts=@('publish','--root',$share,'--version',$Version,'--channel',$Channel,'--publisher',$Publisher)
  if($Rollback){$opts+='--rollback'}else{$opts+=@('--source',(Resolve-Path -LiteralPath $SignedDirectory).Path)}
  if($PublicProfile){
-   $env:TM_NAS_PUBLIC_PROFILE=(Get-Content -LiteralPath $PublicProfile -Raw).Trim()
+   $env:TM_READBACK_PROFILE=$PublicProfile
    $env:TM_NAS_UPDATE_CHANNEL=$Channel
    $env:TM_OTA_PUBLIC_KEY=$Publisher
    $env:TM_READBACK_SNAPSHOT=$null
