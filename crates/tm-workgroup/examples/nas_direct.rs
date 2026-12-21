@@ -245,7 +245,7 @@ impl State {
             .get(&peer)
             .iter()
             .flat_map(|connections| connections.iter())
-            .filter(|conn| conn.close_reason().is_none())
+            .filter(|conn| conn.close_reason().is_none() && !conn.paths().iter().any(|p|p.is_relay()))
             .map(selected_address)
             .collect()
     }
@@ -290,7 +290,9 @@ impl State {
             }
             let connections = live.entry(peer).or_default();
             connections.retain(|connection| connection.close_reason().is_none());
-            if connections.len() >= MAX_PEER_CONNECTIONS {
+            let relay=conn.paths().iter().any(|p|p.is_relay());
+            // A stale direct connection must not consume the relay budget or prevent direct recovery.
+            if connections.iter().filter(|c|c.paths().iter().any(|p|p.is_relay())==relay).count() >= MAX_PEER_CONNECTIONS {
                 conn.close(1u8.into(), b"too many NAS connections");
                 return;
             }
@@ -300,7 +302,9 @@ impl State {
         // switches away from an existing session.
         let ready = announce_callback(&conn).await.is_ok();
         if ready {
-            self.bridge_and_learn(conn.clone(), peer).await;
+            if conn.paths().iter().any(|p|p.is_relay()){
+                serve_https(conn.clone(),self.backend,self.streams.clone()).await;
+            }else{self.bridge_and_learn(conn.clone(), peer).await;}
         } else {
             conn.close(1u8.into(), b"NAS callback not ready");
         }
@@ -442,6 +446,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         });
     }
     let handshakes = Arc::new(Semaphore::new(16));
+    let (relay_tx,mut relay_rx)=tokio::sync::mpsc::channel(16);
+    let mut listeners=JoinSet::new();
+    if env::var("TM_NAS_IROH_RELAY").as_deref()==Ok("1"){
+        use tm_workgroup::nas_tunnel::relay;
+        let relay_handshakes=Arc::new(Semaphore::new(12));
+        for region in relay::REGIONS{
+            listeners.spawn(relay::listen(endpoint.secret_key().clone(),region,relay_tx.clone(),relay_handshakes.clone()));
+        }
+        println!("Iroh NAS relays enabled");
+    }
+    drop(relay_tx);
     let mut sessions = JoinSet::new();
     let mut callbacks = JoinSet::new();
     let mut dialing = HashSet::new();
@@ -449,6 +464,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
+            Some(conn)=relay_rx.recv()=>{sessions.spawn(state.clone().serve(conn));}
             Some(conn) = reverse_rx.recv() => {
                 sessions.spawn(state.clone().serve(conn));
             }

@@ -68,7 +68,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
       <Descriptions.Item label="NAS 服务">{status?.endpoint ?? (status ? '未配置' : '正在读取')}</Descriptions.Item>
       {status?.endpoint && <Descriptions.Item label="NAS 账号">{status.username}</Descriptions.Item>}
       {status?.endpoint && <Descriptions.Item label="连接方式">
-        {status.tunnel_device_id ? 'QUIC 直连' : 'HTTPS 直连'}
+        {status.nas_paused ? '已暂停' : status.tunnel_device_id ? status.transport_path ?? '等待连接' : 'HTTPS 直连'}
       </Descriptions.Item>}
       {status?.tunnel_device_id && <Descriptions.Item label="NAS UDP 入口">{status.tunnel_addresses.join('，')}</Descriptions.Item>}
       {status?.private_ca && <Descriptions.Item label="HTTPS 信任">已配置此地址专用的私有 CA</Descriptions.Item>}
@@ -129,7 +129,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
         <Form.Item name="transport" label="连接方式">
           <Select options={[
             {value:'https', label:'HTTPS 直连'},
-            {value:'quic', label:'QUIC 直连'},
+            {value:'quic', label:'QUIC 隧道'},
           ]} onChange={value => {
             form.setFieldValue('resetCa', false);
             form.setFieldValue('endpointUrl', value === 'quic'
@@ -138,7 +138,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
           }}/>
         </Form.Item>
         <Form.Item name="endpointUrl" label="NAS 服务地址" rules={[{required:true,whitespace:true}]}
-          extra={tunnel && 'QUIC 直连使用 NAS HTTPS 证书对应的回环地址。'}>
+          extra={tunnel && 'QUIC 隧道使用 NAS HTTPS 证书对应的回环地址。'}>
           <Input placeholder={tunnel ? 'https://127.0.0.1:18766' : 'https://nas.example.com:18766'} maxLength={512}/>
         </Form.Item>
         {tunnel && <>
@@ -165,7 +165,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
           <Switch/>
         </Form.Item>}
         <Form.Item label={tunnel ? "NAS 私有 CA 公共证书" : "私有 CA 证书（可选）"} htmlFor="nas-ca-file"
-          extra={tunnel ? 'QUIC 直连需要 NAS 管理员提供的 PEM 公共 CA。' : '使用私有证书的 NAS 可导入受信任的 PEM 公共 CA。导入范围仅限此服务地址。'}>
+          extra={tunnel ? 'QUIC 隧道需要 NAS 管理员提供的 PEM 公共 CA。' : '使用私有证书的 NAS 可导入受信任的 PEM 公共 CA。导入范围仅限此服务地址。'}>
           <input id="nas-ca-file" type="file" accept=".pem,.crt" key={String(open)} onChange={event => {
             const file = event.target.files?.[0];
             if (file && file.size > 64 * 1024) {

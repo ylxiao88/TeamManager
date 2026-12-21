@@ -154,6 +154,7 @@ pub(crate) struct NasStatus {
     retry_at_ms: Option<i64>,
     private_ca: bool,
     tunnel_device_id: Option<DeviceId>,
+    transport_path: Option<String>,
     tunnel_addresses: Vec<SocketAddr>,
 }
 
@@ -352,9 +353,6 @@ impl Connection {
                         settings.tunnel.as_ref().is_none_or(|t| t.device_id == p.service) &&
                         same_ca_set(&pem, p.ca.as_bytes()));
         }
-        let client = builder
-            .build()
-            .map_err(|_| error("无法初始化 NAS HTTPS 连接", false))?;
         let forward = if let Some(tunnel) = &settings.tunnel {
             let forward = if checking {
                 // Check prospective credentials without changing the current profile or pin.
@@ -378,6 +376,12 @@ impl Connection {
         } else {
             None
         };
+        if let Some(f)=&forward{
+            let budget=f.request_timeout(Duration::from_secs(4));
+            builder=builder.pool_max_idle_per_host(0).connect_timeout(budget)
+                .read_timeout(budget.max(Duration::from_secs(12)));
+        }
+        let client=builder.build().map_err(|_|error("无法初始化 NAS HTTPS 连接",false))?;
         Ok(Self {
             client,
             base,
@@ -407,16 +411,20 @@ impl Connection {
             )
     }
 
+    pub(crate) fn request_timeout(&self,secs:u64)->Duration{
+        let base=Duration::from_secs(secs);
+        self._forward.as_ref().map_or(base,|f|f.request_timeout(base))
+    }
     async fn probe(&self) -> IpcResult<()> {
         if let Some(forward) = &self._forward
-            && !forward.wait_ready(Duration::from_secs(25)).await
+            && !forward.wait_ready(forward.request_timeout(Duration::from_secs(25))).await
         {
-            return Err(error("未建立 NAS 直连，请检查工作组连接和网络", true));
+            return Err(error("未建立 NAS 连接，请检查工作组连接和网络", true));
         }
         let mut response = self
             .client
             .get(self.route(&["healthz"]))
-            .timeout(Duration::from_secs(15))
+            .timeout(self.request_timeout(15))
             .send()
             .await
             .map_err(connection_error)?;
@@ -443,7 +451,7 @@ impl Connection {
     }
 
     pub(crate) async fn device_authenticated(&self,key:&tm_identity::device_key::DeviceKey,method:reqwest::Method,segments:&[&str],body:&[u8])->IpcResult<RequestBuilder>{
-        let challenge=self.client.get(self.route(&["device-challenge"])).timeout(Duration::from_secs(10))
+        let challenge=self.client.get(self.route(&["device-challenge"])).timeout(self.request_timeout(10))
             .send().await.map_err(connection_error)?;
         if challenge.status()!=StatusCode::NO_CONTENT {return Err(http_error(challenge.status()))}
         let nonce=challenge.headers().get("X-TM-Challenge").and_then(|s|s.to_str().ok())
@@ -478,12 +486,12 @@ impl Connection {
             return Err(error("设备签名仅用于同步与更新。备份需要获准备份本机的 NAS 账号和密码", false));
         }
         if let Some(forward) = &self._forward
-            && !forward.wait_ready(Duration::from_secs(25)).await
+            && !forward.wait_ready(forward.request_timeout(Duration::from_secs(25))).await
         {
-            return Err(error("未建立 NAS 直连，暂时无法核验备份权限", true));
+            return Err(error("未建立 NAS 连接，暂时无法核验备份权限", true));
         }
         let response = self.request(reqwest::Method::HEAD, &["recovery", &device.to_string()])
-            .timeout(Duration::from_secs(15)).send().await.map_err(connection_error)?;
+            .timeout(self.request_timeout(15)).send().await.map_err(connection_error)?;
         match response.status() {
             StatusCode::OK if response.headers().get(header::CONTENT_TYPE)
                 .and_then(|v|v.to_str().ok()).is_some_and(|v|v.split(';').next()==Some("application/json")) => Ok(()),
@@ -1000,6 +1008,14 @@ impl Nas {
                 .as_ref()
                 .and_then(|pause| pause.retry_at_ms),
             private_ca: settings.is_some_and(|settings| settings.ca_sha256.is_some()),
+            transport_path: self.forward.try_lock().ok().and_then(|guard|{
+                let f=&guard.as_ref()?.forward;
+                f.ready_path_id()?;
+                Some(match f.relay_info(){
+                    Some((region,rtt))=>format!("Iroh 加密中继 · {region} · {rtt} ms"),
+                    None=>"QUIC 直连".to_string(),
+                })
+            }),
             tunnel_device_id: settings.and_then(Settings::tunnel_device),
             tunnel_addresses: settings
                 .and_then(|settings| settings.tunnel.as_ref())

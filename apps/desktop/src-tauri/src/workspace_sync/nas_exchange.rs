@@ -122,7 +122,7 @@ async fn exchange(connection: &Connection, group: &str, request: &Exchange, devi
     let mut response = connection
         .authenticated(reqwest::Method::POST, path, &bytes).await?
         .header("Content-Type", "application/json")
-        .timeout(Duration::from_secs(20))
+        .timeout(connection.request_timeout(20))
         .body(bytes.clone())
         .send()
         .await
@@ -131,7 +131,7 @@ async fn exchange(connection: &Connection, group: &str, request: &Exchange, devi
         && response.headers().get("X-TM-Require-Device").is_some_and(|v|v=="1")
         && let Some(key)=device {
         response=connection.device_authenticated(key,reqwest::Method::POST,path,&bytes).await?
-            .header("Content-Type","application/json").timeout(Duration::from_secs(20))
+            .header("Content-Type","application/json").timeout(connection.request_timeout(20))
             .body(bytes).send().await.map_err(connection_error)?;
         if response.status()==reqwest::StatusCode::UNAUTHORIZED {
             return Err(failure("NAS 归档设备认证失败，请核对成员授权"));

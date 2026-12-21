@@ -25,6 +25,7 @@ export type NasStatus = {
   retry_at_ms: number | null;
   private_ca: boolean;
   tunnel_device_id: string | null;
+  transport_path?: string | null;
   tunnel_addresses: string[];
 };
 
