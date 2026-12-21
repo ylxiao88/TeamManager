@@ -457,7 +457,7 @@ where
             let key=endpoint.secret_key().clone();
             let s=session.clone();
             relays.spawn(async move {
-                tokio::time::sleep(Duration::from_millis(1500)).await;
+                tokio::time::sleep(Duration::from_millis(180)).await;
                 relay::maintain(key,service,s).await;
             });
         }
