@@ -1,6 +1,7 @@
 //! Direct, device-authenticated transport for the NAS HTTPS service.
 //! The HTTPS client verifies the service certificate through this byte stream.
 
+pub mod relay;
 use crate::{Result, WorkgroupError};
 use iroh::{Endpoint, EndpointAddr, TransportAddr, endpoint::Connection};
 use std::{
@@ -33,6 +34,9 @@ const MAX_CANDIDATES: usize = 8;
 pub struct Inbox(Mutex<HashMap<DeviceId, Weak<Session>>>);
 
 struct Session {
+    relay:watch::Sender<Option<Arc<relay::Path>>>,
+    relay_owner:AsyncMutex<()>,
+    stale:Mutex<Option<usize>>,
     connection: watch::Sender<Option<Connection>>,
     dial: AsyncMutex<()>,
     routes: Mutex<Routes>,
@@ -106,6 +110,13 @@ impl Routes {
 }
 
 impl Session {
+    fn healthy(&self)->Option<Connection>{
+        let stale=*self.stale.lock().unwrap();
+        self.usable().filter(|c|Some(c.stable_id())!=stale)
+    }
+    fn active_relay(&self)->Option<Arc<relay::Path>>{
+        self.relay.borrow().as_ref().filter(|p|p.conn.close_reason().is_none()).cloned()
+    }
     fn usable(&self) -> Option<Connection> {
         self.connection
             .borrow()
@@ -156,6 +167,11 @@ pub(crate) struct BridgeTicket {
     source: SocketAddr,
 }
 impl Inbox {
+    /// Detach previous routes before replacing a configured tunnel. Outstanding
+    /// requests retain their own session until they drain.
+    pub fn detach(&self, service: DeviceId) {
+        self.0.lock().unwrap().remove(&service);
+    }
     // A candidate is only an exception to the pre-handshake source filter.
     // The NAS pin, ALPN, authorization and route must still match after TLS.
     pub(crate) fn bridge_ticket(&self, service:DeviceId, source:SocketAddr) -> Option<BridgeTicket> {
@@ -247,6 +263,7 @@ impl Inbox {
             return session;
         }
         let session = Arc::new(Session {
+            relay:watch::channel(None).0,relay_owner:Default::default(),stale:Default::default(),
             connection: watch::channel(None).0,
             dial: AsyncMutex::new(()),
             routes: Mutex::new(Routes::default()),
@@ -273,38 +290,40 @@ pub async fn announce_callback(connection: &Connection) -> Result<()> {
 /// Use an HTTPS URL with a hostname or IP covered by the existing NAS certificate.
 /// This listener binds only to 127.0.0.1. Keep the handle alive while using the URL.
 pub struct Forward {
+    use_relay:bool,
     address: SocketAddr,
     task: JoinHandle<()>,
     stop: watch::Sender<()>,
-    path: watch::Receiver<Option<Connection>>,
+    session:Weak<Session>,
 }
-
-impl Forward {
-    pub fn addr(&self) -> SocketAddr {
-        self.address
+impl Forward{
+    pub fn addr(&self)->SocketAddr{self.address}
+    pub fn ready_path_id(&self)->Option<usize>{
+        let s=self.session.upgrade()?;
+        s.healthy().map(|c|c.stable_id()).or_else(||s.active_relay().map(|p|p.conn.stable_id()))
     }
-
-    pub fn ready_path_id(&self) -> Option<usize> {
-        self.path
-            .borrow()
-            .as_ref()
-            .filter(|conn| conn.close_reason().is_none())
-            .map(|conn| conn.stable_id())
+    pub fn relay_info(&self)->Option<(&'static str,u64)>{
+        let s=self.session.upgrade()?;
+        if s.healthy().is_some(){return None}
+        let p=s.active_relay()?;
+        Some((p.region,p.rtt().as_millis() as u64))
     }
-
-    /// Wait for a mutually authenticated direct path before a one-shot permission probe.
-    pub async fn wait_ready(&self, limit: Duration) -> bool {
-        let mut path = self.path.clone();
-        tokio::time::timeout(
-            limit,
-            path.wait_for(|current| {
-                current
-                    .as_ref()
-                    .is_some_and(|conn| conn.close_reason().is_none())
-            }),
-        )
-        .await
-        .is_ok_and(|value| value.is_ok())
+    pub fn request_timeout(&self,base:Duration)->Duration{
+        if !self.use_relay{return base}
+        match self.relay_info(){
+            Some((_,ms))=>base.max(Duration::from_millis(ms.saturating_mul(10).saturating_add(8000)).clamp(Duration::from_secs(15),Duration::from_secs(45))),
+            None if self.ready_path_id().is_none()=>base.max(Duration::from_secs(55)),
+            None=>base.max(Duration::from_secs(15)),
+        }
+    }
+    pub async fn wait_ready(&self,limit:Duration)->bool{
+        tokio::time::timeout(limit,async{
+            while self.ready_path_id().is_none(){
+                if !self.is_running(){return false}
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            true
+        }).await.unwrap_or(false)
     }
 
     /// Explicitly pause all forwards for the service after draining HTTP users.
@@ -399,6 +418,7 @@ pub async fn forward_with_signals(
         addresses,
         inbox,
         enabled,
+        enabled && std::env::var("TM_NAS_IROH_RELAY").map_or(!cfg!(test),|v|v=="1"),
         move |ep| crate::rendezvous::routes(ep, source),
         exchange,
     )
@@ -411,6 +431,7 @@ pub(crate) async fn run_forward<F>(
     addresses: Vec<SocketAddr>,
     inbox: Arc<Inbox>,
     enabled: bool,
+    use_relay:bool,
     routes: impl Fn(&Endpoint) -> Vec<SocketAddr> + Send + 'static,
     exchange: impl Fn(bool) -> F + Send + 'static,
 ) -> Result<Forward>
@@ -425,12 +446,21 @@ where
         .map_err(network_error)?;
     let local = listener.local_addr().map_err(network_error)?;
     let session = inbox.session(service);
-    let path = session.connection.subscribe();
+    let weak = Arc::downgrade(&session);
     let (stop, mut stopped) = watch::channel(());
     let task = tokio::spawn(async move {
         let mut retry = tokio::time::interval(RETRY);
         retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut requests = JoinSet::new();
+        let mut relays = JoinSet::new();
+        if use_relay {
+            let key=endpoint.secret_key().clone();
+            let s=session.clone();
+            relays.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(180)).await;
+                relay::maintain(key,service,s).await;
+            });
+        }
         let mut connecting = JoinSet::new();
         let mut signals = JoinSet::new();
         let mut previous = if enabled { routes(&endpoint) } else { vec![] };
@@ -511,7 +541,9 @@ where
                                 tracing::info!(target:"tm_workgroup::diagnostics",event="nas_route_restored");
                             }
                             let sample=(conn.stable_id(),conn.stats().udp_rx.datagrams);
-                            if last_rx.replace(sample)!=Some(sample) && let Some(a)=conn.paths().iter().find_map(|path|match path.remote_addr(){
+                            let received=last_rx.replace(sample)!=Some(sample);
+                            if received { *session.stale.lock().unwrap()=None; replacing=None; }
+                            if received && let Some(a)=conn.paths().iter().find_map(|path|match path.remote_addr(){
                                 TransportAddr::Ip(a) if path.is_selected()=>Some(*a),_=>None
                             }){
                                 session.routes.lock().unwrap().history.remember(a,std::time::Instant::now());
@@ -533,6 +565,7 @@ where
                             // healthy connection until the new QUIC handshake succeeds.
                             if changed || stalled || !ready {
                                 replacing=current.as_ref().map(|c|c.stable_id());
+                                *session.stale.lock().unwrap()=replacing;
                                 tracing::info!(target:"tm_workgroup::diagnostics",event="nas_route_rediscovery");
                             }
                             if changed || stalled {endpoint.network_change().await;}
@@ -544,7 +577,7 @@ where
                 }
                 _ = retry.tick(), if connecting.is_empty() => {
                     let (endpoint, session, address) = (endpoint.clone(), session.clone(), configured.clone());
-                    connecting.spawn(async move { establish(&endpoint, &session, &address,None).await });
+                    connecting.spawn(async move { establish(&endpoint, &session, &address,replacing).await });
                 }
                 accepted = listener.accept() => {
                     let Ok((socket, _)) = accepted else { break };
@@ -554,7 +587,21 @@ where
                     }
                     let (endpoint, session, address) = (endpoint.clone(), session.clone(), configured.clone());
                     requests.spawn(async move {
-                        let conn = Arc::new(establish(&endpoint, &session, &address,None).await?);
+                        // Choose before consuming TLS bytes. Never replay HTTP bodies.
+                        let stale=*session.stale.lock().unwrap();
+                        let alternate=async {
+                            let mut relay=session.relay.subscribe();
+                            let path=relay.wait_for(|v|v.as_ref().is_some_and(|p|p.conn.close_reason().is_none())).await.ok()?;
+                            path.clone()
+                        };
+                        let conn=tokio::select!{
+                            biased;
+                            Ok(conn)=establish(&endpoint,&session,&address,stale)=>Arc::new(conn),
+                            Ok(Some(path))=tokio::time::timeout(Duration::from_secs(48),alternate),if use_relay=>{
+                                return bridge_client(socket,Arc::new(path.conn.clone())).await.map_err(network_error)
+                            }
+                            else=>return Err(WorkgroupError::Timeout),
+                        };
                         {
                             let mut routes=session.routes.lock().unwrap();
                             routes.requests.retain(|weak|weak.strong_count()>0);
@@ -568,6 +615,7 @@ where
         signals.shutdown().await;
         connecting.shutdown().await;
         requests.shutdown().await;
+        relays.shutdown().await;
         if stopped.has_changed().is_ok() && !endpoint.is_closed() {
             if let Some(conn) = session.connection.send_replace(None) {
                 conn.close(0u8.into(), b"NAS communication paused");
@@ -577,8 +625,9 @@ where
         drop(stopped);
     });
     Ok(Forward {
+        use_relay,
         address: local,
-        path,
+        session:weak,
         stop,
         task,
     })
@@ -625,6 +674,21 @@ async fn establish(
         tokio::select! {
             connection = async {
                 let conn=endpoint.connect(address.clone(),ALPN).await.map_err(network_error)?;
+                // Iroh can remember a healthy IP from an older profile. Require
+                // the new connection to select a configured or rediscovered path.
+                let selected = tokio::time::timeout(Duration::from_secs(2), async {
+                    while conn.close_reason().is_none() {
+                        if conn.paths().iter().any(|p| p.is_selected() && address.addrs.contains(p.remote_addr())) {
+                            return true;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    false
+                }).await.unwrap_or(false);
+                if !selected {
+                    conn.close(0u8.into(), b"obsolete NAS address");
+                    return Err(WorkgroupError::Timeout);
+                }
                 if replace.is_some() || mapped {
                     let mut stream=conn.accept_uni().await.map_err(network_error)?;
                     if stream.read_to_end(CALLBACK_READY.len()).await.map_err(network_error)?!=CALLBACK_READY {
@@ -795,6 +859,49 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "uses Iroh public relays with ephemeral test identities"]
+    async fn relay_fails_over_and_yields_to_authenticated_direct() {
+        let (client, _, _) = endpoint().await;
+        let (server, id, addr) = endpoint().await;
+        let mut tasks = JoinSet::new();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        for region in relay::REGIONS {
+            tasks.spawn(relay::listen(server.secret_key().clone(),region,tx.clone(),Arc::new(Semaphore::new(4))));
+        }
+        let peer = client.id();
+        tasks.spawn(async move {
+            let mut live=Vec::new();
+            while let Some(c)=rx.recv().await {
+                assert_eq!(c.remote_id(),peer);
+                if announce_callback(&c).await.is_ok(){ live.push(c); }
+            }
+        });
+        let inbox=Arc::new(Inbox::default());
+        let forward=run_forward(client.clone(),id,vec![],inbox.clone(),false,true,
+            |_|vec![],|_|async{Err(io::ErrorKind::Unsupported.into())}).await.unwrap();
+        assert!(forward.wait_ready(Duration::from_secs(60)).await);
+        let session=inbox.session(id);
+        let first=session.active_relay().unwrap();
+        assert!(forward.relay_info().is_some());
+        first.conn.close(0u8.into(),b"test failure");
+        assert!(forward.wait_ready(Duration::from_secs(60)).await);
+        let second=session.active_relay().unwrap();
+        assert_ne!(first.region,second.region);
+        let dest=destination(id,vec![addr]).unwrap();
+        let (direct, accepted)=tokio::join!(establish(&client,&session,&dest,None),
+            async { server.accept().await.unwrap().await.unwrap() });
+        assert_eq!(accepted.remote_id(),peer);
+        assert_eq!(forward.ready_path_id(),Some(direct.unwrap().stable_id()));
+        assert!(forward.relay_info().is_none());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while session.active_relay().is_some(){tokio::time::sleep(Duration::from_millis(100)).await}
+        }).await.unwrap();
+        assert!(second.conn.close_reason().is_none(),"in-flight request lost its relay");
+        forward.shutdown().await;
+        tasks.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn replacement_waits_for_admission_and_ignores_stale_dial() {
         let (client, _, _) = endpoint().await;
         let (server, id, addr) = endpoint().await;
@@ -869,6 +976,42 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn address_replacement_delivers_to_new_backend_while_old_forward_is_retained() {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let (client, _, _) = endpoint().await;
+            let (server, identity, address) = endpoint().await;
+            let stale = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let inbox = Arc::new(Inbox::default());
+            let old = forward(client.clone(), identity, vec![stale.local_addr().unwrap()], inbox.clone()).await.unwrap();
+            inbox.detach(identity);
+            let new = forward(client.clone(), identity, vec![address], inbox).await.unwrap();
+            assert!(!old.session.ptr_eq(&new.session));
+            let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let target = backend.local_addr().unwrap();
+            // Both forwards share the Iroh endpoint's authenticated address book.
+            let task = tokio::spawn(async move {
+                while let Some(incoming) = server.accept().await {
+                    tokio::spawn(async move {
+                        if let Ok(conn) = incoming.await {
+                            serve_https(conn, target, Arc::new(Semaphore::new(2))).await;
+                        }
+                    });
+                }
+            });
+            assert!(new.wait_ready(Duration::from_secs(8)).await);
+            let mut socket = TcpStream::connect(new.addr()).await.unwrap();
+            socket.write_all(b"new").await.unwrap();
+            socket.shutdown().await.unwrap();
+            let mut data = Vec::new();
+            backend.accept().await.unwrap().0.read_to_end(&mut data).await.unwrap();
+            assert_eq!(data,b"new");
+            drop((new,old));
+            client.close().await;
+            task.abort();
+        }).await.unwrap();
     }
 
     #[tokio::test]

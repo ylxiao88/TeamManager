@@ -10,6 +10,7 @@ mod model;
 mod secret;
 pub use content::{ContentPeer, ContentRequest, ContentService};
 pub use edit_presence::{PresenceCell, PresenceReport};
+pub use manager::NasProfile;
 pub use manager::{ClientVersions, Manager, WorkgroupStatus};
 pub use model::{ENROLL_ALPN, GROUP_ALPN, GroupMember, NetworkConfig, Roster, SignedRoster};
 #[cfg(feature = "test-support")]

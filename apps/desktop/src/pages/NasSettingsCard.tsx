@@ -65,10 +65,11 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
     <Descriptions size="small" column={1}>
       <Descriptions.Item label="客户端版本">{clientVersion}{availableVersion ? ' · 可更新至 '+availableVersion : ''}</Descriptions.Item>
       {status?.workspace_sync && pendingUploads!==undefined && <Descriptions.Item label="本机待补传至 NAS">{pendingUploads} 条</Descriptions.Item>}
+      {status?.managed && <Descriptions.Item label="配置来源">管理员签发 · 成员间自动同步</Descriptions.Item>}
       <Descriptions.Item label="NAS 服务">{status?.endpoint ?? (status ? '未配置' : '正在读取')}</Descriptions.Item>
       {status?.endpoint && <Descriptions.Item label="NAS 账号">{status.username}</Descriptions.Item>}
       {status?.endpoint && <Descriptions.Item label="连接方式">
-        {status.tunnel_device_id ? 'QUIC 直连' : 'HTTPS 直连'}
+        {status.nas_paused ? '已暂停' : status.tunnel_device_id ? status.transport_path ?? '等待连接' : 'HTTPS 直连'}
       </Descriptions.Item>}
       {status?.tunnel_device_id && <Descriptions.Item label="NAS UDP 入口">{status.tunnel_addresses.join('，')}</Descriptions.Item>}
       {status?.private_ca && <Descriptions.Item label="HTTPS 信任">已配置此地址专用的私有 CA</Descriptions.Item>}
@@ -112,7 +113,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
         onClick={() => void run('backup',backupToNasNow)}>立即备份</Button>}
       {(status?.endpoint || status?.settings_error) && <Button loading={pending==='clear'} disabled={!!pending || status.backup_running} onClick={() => modal.confirm({
         title: '清除本机 NAS 设置？',
-        content: '此设备会移除 NAS 地址和本机保存的账号凭据，并停止 NAS 工作台同步、更新检查和自动备份。NAS 上已有的数据与备份不会删除。',
+        content: (status?.can_backup && status.workspace_sync && status.tunnel_device_id ? '同时撤回成员的自动配置。' : '') + '此设备会移除 NAS 地址和本机保存的账号凭据，并停止 NAS 工作台同步、更新检查和自动备份。NAS 上已有的数据与备份不会删除。',
         okText: '清除',
         cancelText: '取消',
         onOk: () => run('clear',clearNasSettings).then(() => undefined),
@@ -129,7 +130,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
         <Form.Item name="transport" label="连接方式">
           <Select options={[
             {value:'https', label:'HTTPS 直连'},
-            {value:'quic', label:'QUIC 直连'},
+            {value:'quic', label:'QUIC 隧道'},
           ]} onChange={value => {
             form.setFieldValue('resetCa', false);
             form.setFieldValue('endpointUrl', value === 'quic'
@@ -138,7 +139,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
           }}/>
         </Form.Item>
         <Form.Item name="endpointUrl" label="NAS 服务地址" rules={[{required:true,whitespace:true}]}
-          extra={tunnel && 'QUIC 直连使用 NAS HTTPS 证书对应的回环地址。'}>
+          extra={tunnel && 'QUIC 隧道使用 NAS HTTPS 证书对应的回环地址。'}>
           <Input placeholder={tunnel ? 'https://127.0.0.1:18766' : 'https://nas.example.com:18766'} maxLength={512}/>
         </Form.Item>
         {tunnel && <>
@@ -147,7 +148,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
           </Form.Item>
           <Form.Item name="tunnelAddresses" label="NAS UDP 入口" rules={[{required:true,whitespace:true}]}
             extra="可填写多个地址。IPv6 地址加方括号，每行填写一个 IP 和端口。">
-            <Input.TextArea rows={2} maxLength={512} placeholder={'192.168.0.100:18765\n[2001:db8::1]:18765'}/>
+            <Input.TextArea rows={2} maxLength={512} placeholder={'192.0.2.1:18765\n[2001:db8::1]:18765'}/>
           </Form.Item>
         </>}
         <Form.Item name="username" label="NAS 账号" rules={[{required:true,whitespace:true}]}>
@@ -157,7 +158,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
           extra={status?.endpoint && '服务身份、地址和账号保持原值时，可留空继续使用已保存的密码。'}>
           <Input.Password autoComplete="new-password" maxLength={512}/>
         </Form.Item>
-        <Form.Item name="workspaceSync" label="工作台同步" valuePropName="checked" extra="向已授权 NAS 同步共享工作台和成员修改。服务离线时保留本机数据与成员直连。">
+        <Form.Item name="workspaceSync" label="工作台同步" valuePropName="checked" extra={status?.can_backup && tunnel ? "开启后，自动向工作组成员下发节点标识、入口地址和公共 CA。账号、密码及备份权限仅保留在本机。关闭后撤回自动配置。" : status?.managed ? "手动保存后将使用本机配置，不再跟随管理员更新。" : "向已授权 NAS 同步共享工作台和成员修改。服务离线时保留本机数据与成员直连。"}>
           <Switch/>
         </Form.Item>
         {status?.can_backup && <Form.Item name="backup" label="每日自动备份" valuePropName="checked"
@@ -165,7 +166,7 @@ export function NasSettingsCard({status,onChange,onRefresh,clientVersion,availab
           <Switch/>
         </Form.Item>}
         <Form.Item label={tunnel ? "NAS 私有 CA 公共证书" : "私有 CA 证书（可选）"} htmlFor="nas-ca-file"
-          extra={tunnel ? 'QUIC 直连需要 NAS 管理员提供的 PEM 公共 CA。' : '使用私有证书的 NAS 可导入受信任的 PEM 公共 CA。导入范围仅限此服务地址。'}>
+          extra={tunnel ? 'QUIC 隧道需要 NAS 管理员提供的 PEM 公共 CA。' : '使用私有证书的 NAS 可导入受信任的 PEM 公共 CA。导入范围仅限此服务地址。'}>
           <input id="nas-ca-file" type="file" accept=".pem,.crt" key={String(open)} onChange={event => {
             const file = event.target.files?.[0];
             if (file && file.size > 64 * 1024) {

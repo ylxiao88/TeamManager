@@ -495,7 +495,7 @@ pub(crate) mod tests {
             let (route,observed)=tokio::sync::watch::channel(0u8);
             let (tx,rx)=tokio::sync::mpsc::channel::<Path>(1);
             let rx=Arc::new(tokio::sync::Mutex::new(rx));
-            let tunnel=run_forward(client.clone(),id,vec![],Arc::new(Inbox::default()),true,
+            let tunnel=run_forward(client.clone(),id,vec![],Arc::new(Inbox::default()),true,false,
                 move |_|match *observed.borrow(){
                     0=>vec![],
                     n=>vec![SocketAddr::from(([10,42,n,2],0))]

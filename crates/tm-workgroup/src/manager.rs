@@ -24,6 +24,12 @@ use tm_storage::{db::SqliteStore, workgroup::GroupBinding};
 use tokio::sync::{Notify, Semaphore};
 use zeroize::Zeroizing;
 
+mod nas_profile;
+pub use nas_profile::NasProfile;
+use nas_profile::{ProfileCache, SignedProfile};
+
+// Leave the legacy roster budget intact even for a 64 KiB PEM with escaped newlines.
+const MAX_GROUP_FRAME: usize = MAX_MESSAGE + 136 * 1024;
 const PEER_VERSION_CACHE: &str = "peer_versions";
 
 #[derive(Clone, Debug, Serialize)]
@@ -163,6 +169,7 @@ pub struct Manager {
     endpoint: Mutex<Option<Endpoint>>,
     nas_inbox: Arc<nas_tunnel::Inbox>,
     discovery: Mutex<discovery::Discovery>,
+    profile: Mutex<ProfileCache>,
     nas_service: Mutex<Option<DeviceId>>,
     sessions: Mutex<HashMap<DeviceId, PeerSession>>,
     dialing: Mutex<std::collections::HashSet<(u64, DeviceId)>>,
@@ -188,6 +195,8 @@ pub struct Manager {
 
 #[derive(Serialize, Deserialize)]
 struct Enrollment {
+    #[serde(default)]
+    accepts_profile: bool,
     group_id: String,
     name: String,
     epoch: u64,
@@ -206,7 +215,18 @@ impl Drop for Enrollment {
     }
 }
 #[derive(Serialize, Deserialize)]
+struct EnrollmentReply {
+    #[serde(flatten)]
+    signed: SignedRoster,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nas: Option<SignedProfile>,
+}
+#[derive(Serialize, Deserialize)]
 struct GroupWire {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nas_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nas: Option<SignedProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hints: Vec<discovery::Hint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -260,6 +280,8 @@ impl Manager {
         if let Some(s) = &state {
             s.verify(s.roster.admin, &s.roster.group_id, &config)?;
         }
+        let profile = state.as_ref().map(|s| ProfileCache::load(&store, &s.roster))
+            .transpose()?.unwrap_or_default();
         let peer_version_cache = state
             .as_ref()
             .map(|roster| ClientVersions::load(&store, roster))
@@ -273,6 +295,7 @@ impl Manager {
             endpoint: Mutex::new(None),
             nas_inbox: Arc::default(),
             discovery: Mutex::default(),
+            profile: Mutex::new(profile),
             nas_service: Mutex::default(),
             sessions: Mutex::new(HashMap::new()),
             dialing: Mutex::default(),
@@ -860,6 +883,7 @@ impl Manager {
                 .unwrap_or_default(),
             display_name: display_name.trim().into(),
             addresses: self.addresses_ready().await?,
+            accepts_profile: true,
             refresh_only: false,
         };
         let conn = self
@@ -867,12 +891,12 @@ impl Manager {
             .await?;
         let result = tokio::time::timeout(
             Duration::from_secs(8),
-            request::<_, SignedRoster>(&conn, &req),
+            request::<_, EnrollmentReply>(&conn, &req),
         )
         .await
         .map_err(|_| WorkgroupError::Timeout)?;
         conn.close(0u8.into(), b"enrollment complete");
-        let roster = result?;
+        let EnrollmentReply { signed: roster, nas } = result?;
         roster.verify(invite.admin, &invite.group_id, &self.config())?;
         let original = self.store.workgroup_device_member(self.key.device_id())?;
         if roster.roster.name != invite.name
@@ -884,6 +908,7 @@ impl Manager {
             return Err(WorkgroupError::Unauthorized);
         }
         self.publish(roster)?;
+        self.receive_profile(invite.admin, nas);
         self.store.save_workgroup_port(self.config().port)?;
         self.wake.notify_one();
         self.status()
@@ -946,6 +971,7 @@ impl Manager {
             member_id: local.member_id,
             display_name: local.name.clone(),
             addresses,
+            accepts_profile: true,
             refresh_only: true,
         };
         let conn = self
@@ -953,11 +979,11 @@ impl Manager {
             .await?;
         let result = tokio::time::timeout(
             Duration::from_secs(8),
-            request::<_, SignedRoster>(&conn, &req),
+            request::<_, EnrollmentReply>(&conn, &req),
         )
         .await;
         conn.close(0u8.into(), b"entry refresh complete");
-        let roster = result.map_err(|_| WorkgroupError::Timeout)??;
+        let EnrollmentReply { signed: roster, nas } = result.map_err(|_| WorkgroupError::Timeout)??;
         roster.verify(pinned.roster.admin, &pinned.roster.group_id, &self.config())?;
         if roster.roster.name != pinned.roster.name
             || !roster.roster.authorization_is_current()
@@ -968,6 +994,7 @@ impl Manager {
             return Err(WorkgroupError::Unauthorized);
         }
         self.publish(roster)?;
+        self.receive_profile(invite.admin, nas);
         *self.last_error.lock().unwrap() = None;
         *self.last_stage.lock().unwrap() = "entry_refreshed";
         self.wake.notify_one();
@@ -1350,6 +1377,8 @@ impl Manager {
             .active_member(self.key.device_id())
             .ok_or(WorkgroupError::Unauthorized)?;
         Ok(GroupWire {
+            nas_revision: None,
+            nas: None,
             hints: vec![],
             callback: None,
             via: vec![],
@@ -1362,10 +1391,16 @@ impl Manager {
         })
     }
 
-    fn wire_for_exchange(&self, peer: DeviceId) -> Result<GroupWire> {
+    fn wire_for_exchange(&self, peer: DeviceId, known: Option<u64>) -> Result<GroupWire> {
         let mut wire = self.wire()?;
         if wire.roster.active_member(peer).is_none() {
             return Ok(wire);
+        }
+        if self.key.device_id() != wire.roster.roster.admin {
+            wire.nas_revision = Some(self.profile.lock().unwrap().revision(&wire.roster.roster.group_id));
+        }
+        if peer != wire.roster.roster.admin && let Some(revision) = known {
+            wire.nas = self.outgoing_profile(&wire.roster, peer).filter(|p| p.revision > revision);
         }
         let versions = self
             .versions
@@ -1418,6 +1453,7 @@ impl Manager {
         {
             return Err(WorkgroupError::Unauthorized);
         }
+        self.receive_profile(remote, wire.nas);
         if !wire.local_addresses.is_empty() {
             if wire.local_addresses.len() > 8
                 || wire
@@ -1778,13 +1814,14 @@ impl Manager {
             .ok_or(WorkgroupError::Unauthorized)?
             .watch_addr();
         let mut edit_presence_changed = self.edit_presence_changed.subscribe();
-        let wire = self.wire_for_exchange(member.device_id)?;
+        let wire = self.wire_for_exchange(member.device_id, None)?;
         let mut reply = tokio::time::timeout(
             Duration::from_secs(8),
             request::<_, GroupWire>(&conn, &wire),
         )
         .await
         .map_err(|_| WorkgroupError::Timeout)??;
+        let mut known = reply.nas_revision;
         let versions = std::mem::take(&mut reply.versions);
         let edit_presence = std::mem::take(&mut reply.edit_presence);
         if let Err(e) = self
@@ -1806,7 +1843,7 @@ impl Manager {
                 change = edit_presence_changed.changed() => if change.is_err() { break; },
                 _ = tokio::time::sleep(self.config().retry_interval) => {}
             }
-            let req = match self.wire_for_exchange(member.device_id) {
+            let req = match self.wire_for_exchange(member.device_id, known) {
                 Ok(w) => w,
                 Err(_) => break,
             };
@@ -1814,6 +1851,7 @@ impl Manager {
                 .await
             {
                 Ok(Ok(mut reply)) => {
+                    known = reply.nas_revision;
                     let versions = std::mem::take(&mut reply.versions);
                     let edit_presence = std::mem::take(&mut reply.edit_presence);
                     if self
@@ -1861,8 +1899,10 @@ impl Manager {
             );
             let request: Enrollment =
                 serde_json::from_slice(&bytes).map_err(|_| WorkgroupError::Unauthorized)?;
+            let accepts = request.accepts_profile;
             let response = self.enroll(peer, request, generation).await?;
-            write_json(&mut send, &response).await?;
+            let nas = if accepts { self.outgoing_profile(&response, peer) } else { None };
+            write_json(&mut send, &EnrollmentReply { signed: response, nas }).await?;
             // Retain the sole connection handle until the response FIN is acknowledged.
             let _ = tokio::time::timeout(Duration::from_secs(3), send.stopped()).await;
             return Ok(());
@@ -1877,12 +1917,13 @@ impl Manager {
                     .await
                     .map_err(|_| WorkgroupError::Timeout)?
                     .map_err(|_| WorkgroupError::Network("工作组会话已关闭".into()))?;
-            let bytes = tokio::time::timeout(Duration::from_secs(8), recv.read_to_end(MAX_MESSAGE))
+            let bytes = tokio::time::timeout(Duration::from_secs(8), recv.read_to_end(MAX_GROUP_FRAME))
                 .await
                 .map_err(|_| WorkgroupError::Timeout)?
                 .map_err(|_| WorkgroupError::Unauthorized)?;
             let mut wire: GroupWire =
                 serde_json::from_slice(&bytes).map_err(|_| WorkgroupError::Unauthorized)?;
+            let known = wire.nas_revision;
             let versions = std::mem::take(&mut wire.versions);
             let edit_presence = std::mem::take(&mut wire.edit_presence);
             if let Err(error) = self.authorize(peer, wire, generation).await {
@@ -1895,7 +1936,7 @@ impl Manager {
                 registered = true;
             }
             self.record_peer_report(peer, &conn, versions, edit_presence);
-            write_json(&mut send, &self.wire_for_exchange(peer)?).await?;
+            write_json(&mut send, &self.wire_for_exchange(peer, known)?).await?;
         }
     }
     async fn enroll(
@@ -2042,7 +2083,7 @@ async fn write_json<T: Serialize>(send: &mut iroh::endpoint::SendStream, value: 
     let bytes = Zeroizing::new(
         serde_json::to_vec(value).map_err(|_| WorkgroupError::Invalid("消息编码失败".into()))?,
     );
-    if bytes.len() > MAX_MESSAGE {
+    if bytes.len() > MAX_GROUP_FRAME {
         return Err(WorkgroupError::Invalid("工作组消息过大".into()));
     }
     send.write_all(&bytes)
@@ -2061,7 +2102,7 @@ async fn request<T: Serialize, R: serde::de::DeserializeOwned>(
         .await
         .map_err(|_| WorkgroupError::Network("打开工作组流失败".into()))?;
     write_json(&mut send, value).await?;
-    let bytes=Zeroizing::new(recv.read_to_end(MAX_MESSAGE).await.map_err(|e|{
+    let bytes=Zeroizing::new(recv.read_to_end(MAX_GROUP_FRAME).await.map_err(|e|{
         use iroh::endpoint::{ReadToEndError,ReadError,ConnectionError};
         let rejected=match &e {
             ReadToEndError::Read(ReadError::ConnectionLost(ConnectionError::ApplicationClosed(close)))=>close.error_code.into_inner()==1,
@@ -2075,7 +2116,7 @@ async fn request<T: Serialize, R: serde::de::DeserializeOwned>(
 #[cfg(all(test, feature = "test-support"))]
 mod tests {
     use super::*;
-    fn new_admin() -> Arc<Manager> {
+    pub(super) fn new_admin() -> Arc<Manager> {
         let store = Arc::new(SqliteStore::open_in_memory().unwrap());
         tm_storage::migrations::migrate(&store).unwrap();
         let socket = std::net::UdpSocket::bind("[::1]:0").unwrap();
@@ -2249,7 +2290,7 @@ mod tests {
         let local = admin.key.device_id();
         let initial = admin.state().unwrap();
         assert!(!compatible_addresses(&initial.roster, &["192.168.1.3:47840".parse().unwrap()]));
-        let mut wire = guest.wire_for_exchange(local).unwrap();
+        let mut wire = guest.wire_for_exchange(local, None).unwrap();
         wire.local_addresses = vec!["192.168.1.3:47840".parse().unwrap()];
         let generation = admin.generation.load(Ordering::SeqCst);
         admin.authorize(remote, wire, generation).await.unwrap();
@@ -2490,6 +2531,7 @@ mod tests {
             member_id: member,
             display_name: "成员".into(),
             addresses: vec!["[::1]:50005".parse().unwrap()],
+            accepts_profile: true,
             refresh_only: false,
         };
         let generation = a.generation.load(Ordering::SeqCst);
@@ -2591,6 +2633,7 @@ mod tests {
             member_id: MemberId::new(),
             display_name: "成员".into(),
             addresses: vec!["[::1]:50005".parse().unwrap()],
+            accepts_profile: true,
             refresh_only: false,
         };
         assert!(matches!(

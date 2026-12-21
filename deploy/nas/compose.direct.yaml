@@ -10,6 +10,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       TM_NAS_HTTPS_BACKEND: "${TM_NAS_HTTPS_BACKEND:?set the NAS LAN IP and TCP port 18766}"
+      TM_NAS_IROH_RELAY: "${TM_NAS_IROH_RELAY:-0}"
       TM_NAS_SIGNALS: "${TM_NAS_SIGNALS:-0}"
       TM_NAS_PORT: "${TM_NAS_PORT:-18765}"
     tmpfs:

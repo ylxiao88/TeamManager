@@ -56,6 +56,7 @@ impl AppState {
             tm_workgroup::NetworkConfig::default(),
         )?;
         state.nas.load_credentials();
+        let _ = state.nas.refresh_profile(&state);
         Ok(state)
     }
 

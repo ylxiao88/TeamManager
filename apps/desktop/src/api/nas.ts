@@ -5,6 +5,7 @@ export type NasStatus = {
   nas_paused: boolean;
   sync_running: boolean;
   retry_at: number | null;
+  managed?: boolean;
   device_auth: boolean;
   probe_result: { updates: string; backup: string; warning: boolean } | null;
   device_id: string;
@@ -25,6 +26,7 @@ export type NasStatus = {
   retry_at_ms: number | null;
   private_ca: boolean;
   tunnel_device_id: string | null;
+  transport_path?: string | null;
   tunnel_addresses: string[];
 };
 
