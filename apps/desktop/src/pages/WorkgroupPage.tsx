@@ -59,6 +59,7 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
   const [entryOpen, setEntryOpen] = useState(false);
   const [entryBusy, setEntryBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [entryForm] = Form.useForm<{ key: string }>();
   const polling = useRef(false);
@@ -148,7 +149,8 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
     },
   });
 
-  const rows:WorkgroupDevice[]=!status?[]:status.configured?status.devices:devices.map(device=>({device_id:device.device_id,member_id:device.member_id||"",display_name:device.display_name,role:device.is_local?"local":"legacy",revoked:device.trust_status==="revoked",connected:false,address:null,operating_system:device.is_local?status.local_operating_system:null}));
+  const rows:WorkgroupDevice[]=!status?[]:status.configured?status.devices.filter(device=>!device.revoked):devices.map(device=>({device_id:device.device_id,member_id:device.member_id||"",display_name:device.display_name,role:device.is_local?"local":"legacy",revoked:device.trust_status==="revoked",connected:false,address:null,operating_system:device.is_local?status.local_operating_system:null}));
+  const removed = status?.configured && status.role === "admin" ? status.devices.filter(device => device.revoked) : [];
   const localIds=new Set(devices.filter(device=>device.is_local).map(device=>device.device_id));
   const versionCell=(device:WorkgroupDevice,value?:string|null)=>({
     title:value&&!device.connected&&!device.revoked&&!localIds.has(device.device_id)&&device.member_id!==status?.local_member_id
@@ -176,16 +178,18 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
     { dataType: "版本号", title: "数据版本", dataIndex: "data_version", onCell:device=>versionCell(device,device.data_version) },
     { key: "actions", dataType: "操作按钮", title: "操作", width: 120, render: (_, device) => {
       if(!status?.configured)return null;
-      const protectedDevice = device.role === "admin" || device.member_id === status?.local_member_id;
-      if (status?.role !== "admin") return <Typography.Text type="secondary">由管理员管理</Typography.Text>;
-      if (protectedDevice) return <Typography.Text type="secondary">不可撤销</Typography.Text>;
-      if (device.revoked) return <Typography.Text type="secondary">已撤销</Typography.Text>;
-      return <Button type="link" danger disabled={busy} onClick={() => modal.confirm({
-        title: `撤销设备“${device.display_name}”？`,
-        content: "收到撤销名单的设备会断开并拒绝该设备再次连接。尚未收到撤销名单的设备仍可能按旧名单通信。",
-        okText: "撤销设备", cancelText: "取消", okButtonProps: { danger: true },
-        onOk: () => run(() => revokeWorkgroupDevice(device.device_id), "设备已撤销"),
-      })}>撤销</Button>;
+      if (status.role !== "admin") return <Typography.Text type="secondary">由管理员管理</Typography.Text>;
+      if (device.role === "admin" || localIds.has(device.device_id) || device.member_id === status.local_member_id)
+        return <Typography.Text type="secondary">不可删除</Typography.Text>;
+      return <Button type="link" danger disabled={busy || !!loadError} onClick={() => modal.confirm({
+        title: `删除成员“${nameForDevice(device)}”？`,
+        content: <div>
+          <p>仅移除设备“{device.display_name}”并撤销其工作组访问权限。人员档案、历史关联、任务及其他设备不受影响。</p>
+          <Typography.Text type="secondary">尚未收到撤销名单的设备仍可能与它通信。</Typography.Text>
+        </div>,
+        okText: "确认删除", cancelText: "取消", okButtonProps: { danger: true },
+        onOk: async () => { await run(() => revokeWorkgroupDevice(device.device_id), "成员已删除，设备授权已撤销"); },
+      })}>删除</Button>;
     } },
   ];
 
@@ -365,7 +369,16 @@ export function WorkgroupPage({clientVersion,availableVersion,pendingUploads,sna
         <Button type="primary" htmlType="submit" loading={busy}>{mode === "create" ? "创建并启动" : "加入并连接"}</Button>
       </Form>
     </Card>}
-    <Card title={`成员与设备（${rows.length}）`} className="surface-card" extra={onPeople&&<Button type="link" onClick={onPeople}>人员管理</Button>}>
+    <Card title={`成员与设备（${rows.length}）`} className="surface-card" extra={<Space>
+        {removed.length > 0 && <Button type="link" onClick={() => setHistoryOpen(true)}>删除记录（{removed.length}）</Button>}
+        {onPeople&&<Button type="link" onClick={onPeople}>人员管理</Button>}
+      </Space>}>
+      {removed.length > 0 && <Modal title="成员删除记录" open={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null}>
+        {removed.map(device => <div key={device.device_id} style={{marginBottom:12}}>
+          <Tag color="red">已撤销</Tag>{nameForDevice(device)} · {device.display_name}
+          <div><Typography.Text type="secondary" copyable>{device.device_id}</Typography.Text></div>
+        </div>)}
+      </Modal>}
       <Typography.Paragraph type="secondary">{useSharedBindings?"姓名随人员管理更新，并显示在活动记录中。已有姓名关联可由管理员调整。":"同一人员可关联多台设备。"}</Typography.Paragraph>
       {chooseName&&selfDevice&&sharedSnapshot&&<Space wrap style={{marginBottom:12}}>
         <Typography.Text>本机姓名</Typography.Text>
