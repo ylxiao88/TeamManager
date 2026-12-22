@@ -1,10 +1,11 @@
 "use client";
 
 import {Fragment,useEffect,useId,useRef,useState,type DragEvent} from "react";
-import {Activity,Archive,FolderKanban,GripVertical,LayoutDashboard,ListTodo,ShoppingCart,TrendingUp,Users,Network} from "lucide-react";
+import {CalendarDays,Activity,Archive,FolderKanban,GripVertical,LayoutDashboard,ListTodo,ShoppingCart,TrendingUp,Users,Network} from "lucide-react";
 
 const ITEMS=[
   {id:"overview",label:"工作总览",icon:LayoutDashboard},
+  {id:"calendar",label:"工作日历",icon:CalendarDays},
   {id:"projects",label:"项目管理",icon:FolderKanban},
   {id:"market",label:"市场开发",icon:TrendingUp},
   {id:"tasks",label:"任务跟踪",icon:ListTodo},
@@ -15,11 +16,12 @@ const ITEMS=[
   {id:"workgroup",label:"工作组与网络",icon:Network},
 ] as const;
 export type SidebarSection=typeof ITEMS[number]["id"];
-const group=(id:SidebarSection)=>id==='overview'?'工作台':id==='workgroup'?'系统':['people','activity','archive'].includes(id)?'团队管理':'业务管理';
+const group=(id:SidebarSection)=>id==='overview'||id==='calendar'?'工作台':id==='workgroup'?'系统':['people','activity','archive'].includes(id)?'团队管理':'业务管理';
 const DEFAULT_ORDER=ITEMS.map(item=>item.id);
 function normalizeOrder(value:unknown):SidebarSection[]{
   const known=new Set<string>(DEFAULT_ORDER);
   const saved=Array.isArray(value)?value.filter((id):id is SidebarSection=>typeof id==="string"&&known.has(id)):[];
+  if(saved.includes('overview')&&!saved.includes('calendar'))saved.splice(saved.indexOf('overview')+1,0,'calendar');
   return [...new Set([...saved,...DEFAULT_ORDER])];
 }
 type Placement="before"|"after";

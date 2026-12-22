@@ -35,6 +35,8 @@ import { Undo2, Redo2, Archive, ArrowDown, ArrowLeft, ArrowUp, Bell, PanelLeftCl
 import {Alert,App as AntApp,Button,Modal as AntModal} from 'antd';
 import type { Activity as ActivityItem, Person, Project, Procurement, ProcurementStep, Snapshot, Task } from "./model";
 import { DEFAULT_STEPS, PRIORITY, PROJECT_STATUS, TASK_STATUS, emptyWorkspace, projectProgress } from "./model";
+import WorkCalendar from "./WorkCalendar";
+import type {Kind} from "./calendar-items";
 import TaskTable from "./TaskTable";
 import ProjectTable from "./ProjectTable";
 import PeopleTable from "./PeopleTable";
@@ -137,6 +139,8 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     try{localStorage.setItem('tm-nav-compact',compact?'0':'1');}catch{/* Session only. */}
   };
   const [section,setSection] = useState<Section>("workgroup");
+  const [calendarKind,setCalendarKind]=useState<Kind|''>('');
+  const [calendarDate,setCalendarDate]=useState('');
   const [overviewView,setOverviewView]=useState<'team'|'personal'>('team');
   const [installing,setInstallingState]=useState(false);
   const installingRef=useRef(false);
@@ -665,7 +669,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
   const showPosition=(position:WorkPosition,focusId?:string,createTask=false,createProject=false)=>{
     const {location:next,search:query,filter:status,criteria:filters,layout}=position;
     setDispatchFocus(null);
-    setSection(next.section);setProjectId(next.projectId);setProjectTab(next.tab);setViewId(next.viewId);
+    setCalendarDate('');setCalendarKind('');setSection(next.section);setProjectId(next.projectId);setProjectTab(next.tab);setViewId(next.viewId);
     setSearch(query);setFilter(status);setCriteria(next.projectId?filters:emptyTaskFilters);tableLayout.current=layout;
     setTaskFocus(focusId?{id:focusId,sequence:++taskFocusSequence.current}:null);
     setRestoration(previous=>({sequence:previous.sequence+1,position,createTask,createProject}));
@@ -680,7 +684,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     if(!temporary&&!focusId&&locationKey(location)===locationKey(place))return true;
     const previous=capture();remember(previous);
     if(temporary)setReturnStack(stack=>[...stack.slice(-14),previous]);
-    showPosition(positions.current.get(locationKey(place))||blank(place),focusId);
+    showPosition(section==='calendar'?blank(place):positions.current.get(locationKey(place))||blank(place),focusId);
     if(place.section==='workgroup')void refreshLocal().catch(e=>setNotice((e as Error).message));
     return true;
   };
@@ -739,7 +743,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     if(!previous||!canNavigate())return;
     remember(capture());setReturnStack(stack=>stack.slice(0,-1));showPosition(previous);
   };
-  const currentTitle=selectedProject?selectedProject.name:({market:"市场开发",overview:"工作总览",workgroup:"工作组与网络",projects:"项目管理",tasks:"任务跟踪",procurements:"采购管理",people:"人员管理",archive:"归档档案",activity:"活动记录"} as Record<Section,string>)[section];
+  const currentTitle=selectedProject?selectedProject.name:({market:"市场开发",calendar:"工作日历",overview:"工作总览",workgroup:"工作组与网络",projects:"项目管理",tasks:"任务跟踪",procurements:"采购管理",people:"人员管理",archive:"归档档案",activity:"活动记录"} as Record<Section,string>)[section];
   const planningAvailable=!!sharedData?.planningTools;
   const canWritePlanning=planningAvailable&&canOpenCollaboration&&(isAdmin||!!sharedData?.peerOperations||adminConnected&&!offline?.edits.length);
   const openPlanning=(project?:Project)=>{
@@ -747,7 +751,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     setNotice('');
     setPlanningDialog({project});
   };
-  const pageDesc=selectedProject?"项目详情":({market:"跟进客户需求、负责人及市场开发进展",overview:"个人工作与团队项目进展",workgroup:"管理工作组、设备连接与网络诊断",projects:"管理项目计划、团队与交付节奏",tasks:"跟踪任务进度、负责人和依赖关系",procurements:"管理采购流程、预算和验收节点",people:"维护项目团队成员信息",archive:"查看已归档和已删除的记录",activity:"团队最近的操作动态"} as Record<Section,string>)[section];
+  const pageDesc=selectedProject?"项目详情":({market:"跟进客户需求、负责人及市场开发进展",calendar:"查看交付节点与团队排期",overview:"个人工作与团队项目进展",workgroup:"管理工作组、设备连接与网络诊断",projects:"管理项目计划、团队与交付节奏",tasks:"跟踪任务进度、负责人和依赖关系",procurements:"管理采购流程、预算和验收节点",people:"维护项目团队成员信息",archive:"查看已归档和已删除的记录",activity:"团队最近的操作动态"} as Record<Section,string>)[section];
   const openRecovery=(view:RecoveryRequest['view'],kind:RecoveryKind)=>{
     if(to({section:'archive',projectId:null,tab:'任务节点',viewId:''},undefined,true)){
       setDispatchFocus(null);
@@ -854,7 +858,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
     <span className="tm-brandmark" aria-hidden>{team?.icon?<img src={team.icon} alt=""/>:"TM"}</span>
     <strong className="tm-brand-name">{brandName}</strong>
   </>;
-  const dispatchTable=(archived=false)=><DispatchOverview key={archived?'archive':overviewView}
+  const dispatchTable=(archived=false)=><DispatchOverview initialDate={archived?undefined:calendarDate} key={archived?'archive':overviewView}
     snapshot={{...snapshot,data:dispatchData}} personId={dispatchPersonId} eligible={dispatchPeople}
     personal={!archived&&overviewView==='personal'} archived={archived} archiveEnabled={!!sharedData?.dispatchArchive} rowActionsEnabled={!!sharedData?.dispatchRowActions} deletedRecords={sharedData?.deletedDispatches} insertAtSupported={!!sharedData?.tableInsertAt}
     online={dispatchOnline} editExecution={!!sharedData?.dispatchInlineExecution} editDetails={!!sharedData?.dispatchEditDetails} editDeadline={!!sharedData?.dispatchDeadlineEdit} multipleOwners={!!sharedData?.dispatchMultipleOwners} busy={busy}
@@ -895,6 +899,7 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
         {section!=="workgroup"&&<div className="tm-titlebar">
           <div>{returnStack.length>0&&<button type="button" className="tm-button ghost" onClick={returnToPosition}><ArrowLeft size={14}/>返回上一位置</button>}{section==='tasks'&&viewId&&viewId===library.homeId&&<button className="tm-button ghost" type="button" onClick={()=>to({section:'overview',projectId:null,tab:'任务节点',viewId:''})}>查看工作总览</button>}{selectedProject&&<button className="tm-button ghost" style={{padding:"0 0 8px",fontSize:11}} onClick={()=>page("projects")}><ArrowLeft size={14}/>返回项目列表</button>}<h1 className="tm-title"><TaskReferenceText text={currentTitle} links={false}/>{selectedProject?.code&&<> <span className="pt-code">{selectedProject.code}</span></>}</h1><p className="tm-subtitle">{pageDesc}</p></div>
           <div className="tm-actions">
+            {!selectedProject&&(section==='tasks'||section==='procurements')&&<button className="tm-button" onClick={()=>{if(to({section:'calendar',projectId:null,tab:'任务节点',viewId:''}))setCalendarKind(section)}}>日历</button>}
             {section==='overview'&&<div className="tt-view-switch" role="group" aria-label="工作总览视图">
               <button type="button" aria-pressed={overviewView==='team'} disabled={dispatchStatusEditing||busy} onClick={()=>changeOverviewView('team')}>团队工作</button>
               <button type="button" aria-pressed={overviewView==='personal'} disabled={dispatchStatusEditing||busy} onClick={()=>changeOverviewView('personal')}>个人工作</button>
@@ -929,6 +934,20 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
           :section==="workgroup"?<WorkgroupPage clientVersion={appInfo.version} availableVersion={updateOffer?.version}
              pendingUploads={groupStatus?.role==='member'&&offline?localWorkspaceEdits(offline).filter(edit=>!edit.nasStored).length:undefined}
              snapshot={savedLocal} sharedSnapshot={sharedData} workspaceBusy={busy} bindLocalPerson={bindLocalPerson} bindSharedPerson={(deviceId,personId,revision)=>act('bind_device_person',{deviceId,personId},revision)} claimSharedPerson={canClaimName?claimSharedPerson:undefined} sharedEnabled={sharedEnabled} onPeople={sharedData?()=>page("people"):undefined} onWorkspaceRefresh={()=>{void refreshLocal().catch(()=>{});void refreshShared();refreshNas();}} onOpenShared={openShared} nasStatus={nasStatus} onNasChange={receiveNasStatus} onNasRefresh={refreshNas}/>
+          :section==="calendar"?<WorkCalendar data={{...snapshot.data,dispatches:dispatchReadable?dispatchData.dispatches:[]}} today={today} me={localPerson?.id||''}
+            revision={snapshot.revision} busy={busy} initial={calendarKind} save={act}
+            dispatch={(id,dueDate)=>saveDispatch({operation:'set_deadline',id,dueDate},snapshot.revision)}
+            editDeadline={!!sharedData?.dispatchDeadlineEdit&&dispatchOnline&&!!dispatchPersonId}
+            canIssue={dispatchOnline&&!!dispatchPersonId&&canOpenCollaboration}
+            open={(kind,id)=>{
+              if(kind==='procurements')to({section:kind,projectId:null,tab:'任务节点',viewId:''},id,true);
+              else openConflictRecord(kind,id);
+            }}
+            create={(kind,date)=>{
+              if(to({section:kind==='dispatches'?'overview':kind,projectId:null,tab:'任务节点',viewId:''},undefined,true)){
+                setOverviewView('team');setCalendarDate(date);
+              }
+            }}/>
           :section==="overview"?<>
              {dispatchReadable&&(overviewView==='team'?dispatchTable():<details open className="tm-card tm-section"><summary>我的交办</summary>{dispatchTable()}</details>)}
             {library.views.some(view=>view.favorite||view.id===library.homeId)&&<section className="tm-card tm-section">
@@ -949,8 +968,8 @@ export default function WorkspaceClient({ initial,appInfo }: {initial:Snapshot;a
           </>
            :section==="market"?<MarketTable snapshot={snapshot} busy={busy||customTableEditing} canPin={!!sharedData?.marketPin} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} act={act} onEditingChange={setMarketDraftActive} onOpenHistory={kind=>openRecovery('deleted',kind)}/>
            :section==="projects"?<ProjectTable allowAutoReset={allowAutoReset} key={restoration.sequence} initialCreate={restoration.createProject} snapshot={snapshot} typeOnCreate={!!sharedData?.projectType} busy={busy||customTableEditing} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} act={act} onView={goProject} onEditingChange={setProjectDraftActive} onOpenHistory={kind=>openRecovery('deleted',kind)}/>
-          :section==="tasks"?<TaskTable insertBeforeSupported={!!sharedData?.taskInsertBefore} key={`workbench-tasks-${restoration.sequence}`} {...taskNavigation()} initialCreate={restoration.createTask} settingsScope={groupStatus?.group_id||snapshot.viewer.userId||'local'} canManageColumns={isAdmin} riskEditable={!!sharedData?.taskRisk} customEditable={!!sharedData?.taskCustomFields} columnRemoval={!!sharedData?.tableFields} snapshot={snapshot} busy={busy} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} act={act} onEditingChange={setTaskDraftActive}/>
-          :section==="procurements"?<ProcurementTable insertAtSupported={!!sharedData?.tableInsertAt} snapshot={snapshot} busy={busy||customTableEditing} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} act={act} onEditingChange={setProcurementDraftActive} onUpdate={id=>setModal({kind:"update",targetKind:"procurement",targetId:id})} onArchive={id=>void archive("procurement",id)}/>
+          :section==="tasks"?<TaskTable insertBeforeSupported={!!sharedData?.taskInsertBefore} key={`workbench-tasks-${restoration.sequence}`} {...taskNavigation()} initialDate={calendarDate} initialCreate={restoration.createTask||!!calendarDate} settingsScope={groupStatus?.group_id||snapshot.viewer.userId||'local'} canManageColumns={isAdmin} riskEditable={!!sharedData?.taskRisk} customEditable={!!sharedData?.taskCustomFields} columnRemoval={!!sharedData?.tableFields} snapshot={snapshot} busy={busy} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} act={act} onEditingChange={setTaskDraftActive}/>
+          :section==="procurements"?<ProcurementTable focusPurchaseId={taskFocus?.id} initialDate={calendarDate} insertAtSupported={!!sharedData?.tableInsertAt} snapshot={snapshot} busy={busy||customTableEditing} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} act={act} onEditingChange={setProcurementDraftActive} onUpdate={id=>setModal({kind:"update",targetKind:"procurement",targetId:id})} onArchive={id=>void archive("procurement",id)}/>
            :section==="people"?<PeopleTable devices={groupStatus?.configured?groupStatus.devices:undefined} localMemberId={groupStatus?.local_member_id} snapshot={snapshot} busy={busy||customTableEditing} search={search} setSearch={setSearch} filter={filter} setFilter={setFilter} act={act} onEditingChange={setPeopleDraftActive} onOpenHistory={kind=>openRecovery('deleted',kind)}/>
           :section==="archive"?<WorkspaceRecovery act={act} revision={snapshot.revision} busy={busy} projects={projects} tasks={tasks} market={snapshot.data.marketOpportunities??[]} request={recoveryRequest} deletedDispatches={dispatchReadable&&sharedData?.dispatchRowActions?sharedData.deletedDispatches??[]:undefined} dispatchPersonId={dispatchPersonId} canRestoreDispatch={dispatchOnline} purchases={procurements} people={people} onRestore={archive} onView={(kind,id)=>setModal({kind:"archive_view",targetKind:kind,targetId:id})}
             dispatchArchive={dispatchReadable&&sharedData?.dispatchArchive?{

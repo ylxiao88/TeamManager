@@ -51,7 +51,7 @@ type Props = {
   settingsScope:string; canManageColumns:boolean; riskEditable:boolean; customEditable:boolean; columnRemoval:boolean;
   insertBeforeSupported?:boolean;
   criteria?:TaskFilters; viewerPersonId?:string; controls?:ReactNode;
-  initialPosition?:TaskTablePosition; initialCreate?:boolean; onPosition?:(position:TaskTablePosition)=>void;
+  initialPosition?:TaskTablePosition; initialDate?:string; initialCreate?:boolean; onPosition?:(position:TaskTablePosition)=>void;
   onLocateInTable?:(id:string)=>void;
   onOpenHistory?:(kind:'task')=>void;
   onDetails?:(id:string, trigger:HTMLElement|null)=>void;
@@ -65,7 +65,7 @@ const blankDraft = (revision: number, projectId = "", parentTaskId = "", creatio
 });
 
 export default function TaskTable({ snapshot, busy, search, setSearch, filter, setFilter, act, onEditingChange, scopeProjectId, focusTaskId, settingsScope, canManageColumns, riskEditable, customEditable, columnRemoval, insertBeforeSupported,
-  criteria=emptyTaskFilters, viewerPersonId='', controls, initialPosition, initialCreate, onPosition, onLocateInTable, onOpenHistory, onDetails, linkedDraft }: Props) {
+  criteria=emptyTaskFilters, viewerPersonId='', controls, initialPosition, initialDate, initialCreate, onPosition, onLocateInTable, onOpenHistory, onDetails, linkedDraft }: Props) {
   const today=useDeadlineToday();
   const { tasks: rawTasks, projects:allProjects, people } = snapshot.data;
   const resolveRelation=useMemo(()=>taskRelationResolver(snapshot.data),[snapshot.data]);
@@ -115,7 +115,7 @@ export default function TaskTable({ snapshot, busy, search, setSearch, filter, s
     return next;
   });
   useEffect(()=>onPosition?.({view,collapsed:[...collapsed],collapsedOwners:[...collapsedOwners],deleted:showDeleted,mode:display.mode}),[view,collapsed,collapsedOwners,showDeleted,display.mode,onPosition]);
-  const [draft, setDraft] = useState<Draft | null>(()=>linkedDraft||initialCreate?blankDraft(snapshot.revision,scopeProjectId):null);
+  const [draft, setDraft] = useState<Draft | null>(()=>linkedDraft||initialCreate?{...blankDraft(snapshot.revision,scopeProjectId),...(initialDate?{startDate:initialDate,dueDate:initialDate}:{})}:null);
   const [cellField, setCellField] = useState<CellField | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveFailure, setSaveFailure] = useState('');

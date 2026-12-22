@@ -106,3 +106,4 @@
 @container workspace-table (max-width:599px){
   .tm-table{min-width:600px}
 }
+.dispatch-team-list.dispatch-editing .tt-insert-row{visibility:hidden}

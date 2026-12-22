@@ -55,9 +55,9 @@ function sections(records:Dispatch[],personId:string){
   };
 }
 
-export function DispatchOverview({snapshot,personId,eligible,personal,archived=false,archiveEnabled,rowActionsEnabled,deletedRecords,insertAtSupported,online,editExecution,editDetails,editDeadline,multipleOwners,busy,canIssue,today,
+export function DispatchOverview({initialDate,snapshot,personId,eligible,personal,archived=false,archiveEnabled,rowActionsEnabled,deletedRecords,insertAtSupported,online,editExecution,editDetails,editDeadline,multipleOwners,busy,canIssue,today,
   focusRequest,onTask,onChange,onRefresh,onEditingChange,onOpenHistory}:{
-  snapshot:Snapshot;personId:string;eligible:Person[];personal:boolean;archived?:boolean;archiveEnabled:boolean;rowActionsEnabled:boolean;deletedRecords?:Dispatch[];insertAtSupported:boolean;online:boolean;editExecution:boolean;editDetails:boolean;editDeadline:boolean;multipleOwners:boolean;busy:boolean;canIssue:boolean;today:string;
+  initialDate?:string;snapshot:Snapshot;personId:string;eligible:Person[];personal:boolean;archived?:boolean;archiveEnabled:boolean;rowActionsEnabled:boolean;deletedRecords?:Dispatch[];insertAtSupported:boolean;online:boolean;editExecution:boolean;editDetails:boolean;editDeadline:boolean;multipleOwners:boolean;busy:boolean;canIssue:boolean;today:string;
   focusRequest:{id:string}|null;
   onTask:(id:string,archived:boolean)=>void;
   onChange:(change:DispatchChange,revision:number)=>Promise<void>;onRefresh:()=>Promise<void>;onEditingChange:(editing:boolean)=>void;
@@ -141,7 +141,7 @@ export function DispatchOverview({snapshot,personId,eligible,personal,archived=f
     onEditingChange(true);
   };
   const dismiss=()=>{
-    insertionRecord.current=undefined;setRestored(null);setActiveCell(null);setInsertion(null);onEditingChange(false);
+    insertionRecord.current=undefined;setRestored(null);setActiveCell(null);requestedDate.current=undefined;setInsertion(null);onEditingChange(false);
   };
   const persisted=useDraftBinding<unknown>(archived?undefined:'dispatches',scope,{
     matches:entry=>!editing&&(entry.field==='__new__'?!personal:!!entry.base),
@@ -162,8 +162,10 @@ export function DispatchOverview({snapshot,personId,eligible,personal,archived=f
   const cancel=()=>{persisted.cancel();};
   const track=(entry:DraftInput<unknown>)=>persisted.track(entry);
   const begin=(afterId:string)=>{insertionRecord.current=list.find(item=>item.id===afterId);setInsertion(afterId);startEditing();};
+  const requestedDate=useRef(initialDate);
+  useEffect(()=>{if(initialDate&&canIssue&&!personal&&!archived)begin('');},[]);
   const showInsertion=!personal&&!archived&&!showingDeleted;
-  const draftRow=adding&&<DispatchDraftRow revision={revision} owners={ownerOptions} mentionPeople={eligible} online={online} multipleOwners={multipleOwners} busy={busy}
+  const draftRow=adding&&<DispatchDraftRow initialDate={requestedDate.current} revision={revision} owners={ownerOptions} mentionPeople={eligible} online={online} multipleOwners={multipleOwners} busy={busy}
     showActions={showActions} afterDispatchId={insertAtSupported?insertion:undefined} onSave={onChange} onRefresh={onRefresh}
     restored={restored?.field==='__new__'?restored:null} track={track} onCancel={cancel} onClose={finish}/>;
   return <section className={`tm-card tm-section dispatch-overview${archived?'':' dispatch-overview-primary'}${collapsed?' dispatch-collapsed':''}`} aria-label="交办事项">
@@ -198,7 +200,7 @@ export function DispatchOverview({snapshot,personId,eligible,personal,archived=f
     {pendingOutsideView&&<Alert className="dispatch-action-error" type="warning" showIcon
       title="正在编辑的交办已移出当前列表，输入仍保留。"/>}
     <div className="tm-tablewrap" id={tableId} hidden={collapsed}>
-      <table className={`tm-table dispatch-team-list${archived?' dispatch-archive-list':''}`} aria-label={archived?'交办归档清单':showingDeleted?'已删除交办清单':personal?'个人交办清单':'团队交办清单'}>
+      <table className={`tm-table dispatch-team-list${editing?' dispatch-editing':''}${archived?' dispatch-archive-list':''}`} aria-label={archived?'交办归档清单':showingDeleted?'已删除交办清单':personal?'个人交办清单':'团队交办清单'}>
         <TableColumnHeader columns={columns} settings={settings} disabled={busy||editing||settingsOpen}
           attributes={id=>({'data-column-id':id} as ComponentPropsWithoutRef<'th'>)}
           onWidths={widths=>saveSettings({...settings,widths:{...settings.widths,...widths}})}/>
