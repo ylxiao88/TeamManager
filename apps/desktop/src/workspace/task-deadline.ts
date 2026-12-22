@@ -61,12 +61,13 @@ export type PersonalTaskDeadlines=ReturnType<typeof personalTaskDeadlines>;
 
 export function teamTaskDeadlines(tasks:Task[],today:string){
   const upcoming:Task[]=[];
-  let overdue=0;
+  const overdueTasks:Task[]=[];
   for(const task of tasks){
     if(!unfinished(task))continue;
     const {tone}=taskDeadline(task,today);
     if(tone==='soon')upcoming.push(task);
-    if(tone==='overdue')overdue++;
+    if(tone==='overdue')overdueTasks.push(task);
   }
-  return {upcoming:upcoming.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)),overdue};
+  const byDate=(a:Task,b:Task)=>a.dueDate.localeCompare(b.dueDate);
+  return {upcoming:upcoming.sort(byDate),overdueTasks:overdueTasks.sort(byDate)};
 }

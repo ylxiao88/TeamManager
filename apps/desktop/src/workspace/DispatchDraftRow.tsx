@@ -9,14 +9,14 @@ import {type DraftEntry,type DraftInput} from './draft-session';
 
 type IssueDraft={id:string;goal:string;ownerIds:string[];dueDate:string;mentionIds:string[];afterDispatchId?:string};
 
-export default function DispatchDraftRow({revision,owners,mentionPeople,multipleOwners,online,busy,showActions,afterDispatchId,restored,track,onSave,onRefresh,onCancel,onClose}:{
-  revision:number;owners:Person[];mentionPeople:Person[];multipleOwners:boolean;online:boolean;busy:boolean;showActions:boolean;afterDispatchId?:string;
+export default function DispatchDraftRow({initialDate,revision,owners,mentionPeople,multipleOwners,online,busy,showActions,afterDispatchId,restored,track,onSave,onRefresh,onCancel,onClose}:{
+  initialDate?:string;revision:number;owners:Person[];mentionPeople:Person[];multipleOwners:boolean;online:boolean;busy:boolean;showActions:boolean;afterDispatchId?:string;
   restored:DraftEntry|null;track:(entry:DraftInput<unknown>)=>void;
   onSave:(change:DispatchChange,revision:number)=>Promise<void>;onRefresh:()=>Promise<void>;onCancel:()=>void;onClose:()=>void;
 }){
   const [base]=useState(restored?.revision??revision);
   const [draft,setDraft]=useState<IssueDraft>(()=>restored?restored.value as IssueDraft:
-    {id:crypto.randomUUID(),goal:'',ownerIds:[],dueDate:'',mentionIds:[],afterDispatchId});
+    {id:crypto.randomUUID(),goal:'',ownerIds:[],dueDate:initialDate||'',mentionIds:[],afterDispatchId});
   const original=useRef(restored?restored.original as IssueDraft:draft);
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');

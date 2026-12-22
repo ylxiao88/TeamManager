@@ -27,7 +27,7 @@ type Edit =
   | {kind:"new-purchase";atEnd?:boolean;afterPurchaseId?:string}
   | {kind:"new-step";id:string;afterStepId?:string};
 type Draft = {purchase:PurchaseDraft;edit:Edit;revision:number};
-type Props = {
+type Props = {initialDate?:string;
   snapshot:Snapshot;busy:boolean;search:string;setSearch:(value:string)=>void;filter:string;setFilter:(value:string)=>void;
   act:(action:string,payload:Record<string,unknown>,revision?:number)=>Promise<boolean>;
   onEditingChange:(editing:boolean)=>void;onUpdate:(id:string)=>void;onArchive:(id:string)=>void;scopeProjectId?:string;focusPurchaseId?:string;insertAtSupported?:boolean;
@@ -47,7 +47,7 @@ function purchasePayload({id,projectId,title,description,ownerId,supplier,amount
   return {id,projectId,title,description,ownerId,supplier,amount,dueDate,status,steps};
 }
 
-export default function ProcurementTable({snapshot,busy,search,setSearch,filter,setFilter,act,onEditingChange,onUpdate,onArchive,scopeProjectId,focusPurchaseId,insertAtSupported}:Props) {
+export default function ProcurementTable({initialDate,snapshot,busy,search,setSearch,filter,setFilter,act,onEditingChange,onUpdate,onArchive,scopeProjectId,focusPurchaseId,insertAtSupported}:Props) {
   const {procurements,projects:allProjects,people} = snapshot.data;
   const projects = allProjects.filter(project => !project.deletedAt);
   const projectById = new Map(projects.map(project => [project.id,project]));
@@ -126,10 +126,10 @@ export default function ProcurementTable({snapshot,busy,search,setSearch,filter,
     else next.add(id);
     return next;
   });
-  const begin = (edit:Edit,purchase?:Procurement,addedStep?:ProcurementStep) => {
+  const begin = (edit:Edit,purchase?:Procurement,addedStep?:ProcurementStep,date="") => {
     if (editing || locked || scopeReadOnly || (purchase && !editable(purchase))) return;
     const next:PurchaseDraft = purchase ? {...purchasePayload(purchase),amount:String(purchase.amount)} : {
-      projectId:scopeProjectId || (edit.kind==="new-purchase"?procurements.find(item=>item.id===edit.afterPurchaseId)?.projectId:"") || "",title:"",description:"",ownerId:"",supplier:"",amount:"0",dueDate:"",
+      projectId:scopeProjectId || (edit.kind==="new-purchase"?procurements.find(item=>item.id===edit.afterPurchaseId)?.projectId:"") || "",title:"",description:"",ownerId:"",supplier:"",amount:"0",dueDate:date,
       status:"active" as const,steps:DEFAULT_STEPS.map(newStep),
     };
     original.current = structuredClone(next);
@@ -142,6 +142,7 @@ export default function ProcurementTable({snapshot,busy,search,setSearch,filter,
       setDraft({purchase:{...next,steps:[...next.steps.slice(0,index),addedStep,...next.steps.slice(index)]},edit,revision:snapshot.revision});
     }else setDraft({purchase:next,edit,revision:snapshot.revision});
   };
+  useEffect(()=>{if(initialDate)begin({kind:"new-purchase"},undefined,undefined,initialDate);},[]);
   const canAddStep = (purchase:Procurement) => editable(purchase) && purchase.steps.length < 30;
   const addStep = (purchase:Procurement,afterStepId?:string) => {
     if (editing || locked || !canAddStep(purchase)) return;
