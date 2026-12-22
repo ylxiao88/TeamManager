@@ -11,50 +11,35 @@ type Props={data:Workspace;today:string;me:string;busy:boolean;initial:Kind|'';c
  open:(kind:Kind,id:string)=>void;create:(kind:Kind,date:string)=>void;revision:number};
 const symbols={tasks:'●',projects:'▰',dispatches:'■',procurements:'◆'};
 const date=(day:string)=>day.split('-').map(Number).join('/');
-const monday=(day:string)=>shiftDate(day,-((new Date(day).getUTCDay()+6)%7));
+const sunday=(day:string)=>shiftDate(day,-new Date(day).getUTCDay());
 const month=(day:string,n:number)=>new Date(Date.UTC(+day.slice(0,4),+day.slice(5,7)-1+n,1)).toISOString().slice(0,10);
 export default function WorkCalendar({data,today,me,busy,initial,canIssue,editDeadline,save,dispatch,open,create,revision}:Props){
- const [day,pick]=useState(today),[view,setView]=useState('月'),[span,setSpan]=useState(false);
+ const [day,pick]=useState(today),[view,setView]=useState('月');
  const [personal,setPersonal]=useState(false),[owner,setOwner]=useState(''),[project,setProject]=useState('');
  const [kind,setKind]=useState<string>(initial),[status,setStatus]=useState(''),[parents,setParents]=useState(false);
  const [panel,setPanel]=useState(()=>window.innerWidth>=1350),[menu,setMenu]=useState(''),[error,warn]=useState('');
  const drag=useRef<{key:string;from:string;edge:Edge;revision:number}|null>(null);
- const [preview,showPreview]=useState<{text:string;x:number;y:number}|null>(null);
+ const [preview,showPreview]=useState<{rows:Item[];date:string;box:DOMRect}|null>(null);
  const people=new Map(data.people.map(p=>[p.id,p.name]));
  const projects=new Map(data.projects.filter(p=>!p.archived&&!p.deletedAt).map(p=>[p.id,p.name]));
  const items=calendarItems(data,me,editDeadline,save,dispatch).filter(i=>
    (kind?kind===i.kind:i.kind!=='projects')&&(!i.parent||parents)&&(!project||project===i.project)
    &&(!personal||!!me&&(i.owners.includes(me)||i.participants?.includes(me)))
    &&(!owner||i.owners.includes(owner))&&(!status||(status==='open'?!i.done:deadline(i,today).tone===status)));
- const first=view==='月'?monday(month(day,0)):view==='周'?monday(day):day;
+ const first=view==='月'?sunday(month(day,0)):view==='周'?sunday(day):day;
  const days=Array.from({length:view==='月'?42:view==='周'?7:1},(_,i)=>shiftDate(first,i));
- if(!span&&kind==='projects'){
+ if(kind==='projects'){
    for(const i of items.slice())if(i.start&&i.start!==i.due){
      if(!i.due)items.splice(items.indexOf(i),1);
      items.push({...i,key:'start'+i.key,title:'开始 · '+i.title,due:i.start,move:i.move?(_,date)=>{if(i.due&&date>i.due)throw Error('开始日期不能晚于截止日期');return i.move!(date,i.due)}:undefined});
    }
  }
- const start=(i:Item)=>span&&i.start||i.due;
- const end=(i:Item)=>i.due||start(i);
- const on=(d:string)=>items.filter(i=>start(i)&&start(i)<=d&&end(i)>=d);
- // Reserve a lane for each continuing bar until its last day.
- const lanes=new Map<string,Map<string,number>>();
- let previous=new Map<string,number>();
- for(const d of days){
-   const rows=on(d);
-   const current=new Map<string,number>();
-   const used=new Set<number>();
-   for(const i of rows){
-     const slot=previous.get(i.key);
-     if(slot!==undefined&&slot<3){current.set(i.key,slot);used.add(slot);}
-   }
-   let free=0;
-   for(const i of rows)if(!current.has(i.key)){
-     while(used.has(free))free++;
-     current.set(i.key,free++);
-   }
-   lanes.set(d,current);previous=current;
+ const indexed=new Map<string,Item[]>();
+ for(const item of items){
+   const bucket=indexed.get(item.due)??[];
+   bucket.push(item);indexed.set(item.due,bucket);
  }
+ const on=(d:string)=>indexed.get(d)??[];
  const names=(i:Item)=>i.owners.map(id=>people.get(id)).filter(Boolean).join('、');
  const info=(i:Item)=>[kinds[i.kind]+' · '+i.title,projects.get(i.project),names(i),[i.start,i.due].filter(Boolean).map(d=>date(d!)).join(' — '),deadline(i,today).label,i.progress!=null?i.progress+'%':'',i.note].filter(Boolean).map(v=>label(v!)).join('\n');
  const conflicts=(rows:Item[])=>{
@@ -74,39 +59,39 @@ export default function WorkCalendar({data,today,me,busy,initial,canIssue,editDe
  }
  function chip(i:Item,d:string,detail=false){
    const move=!!i.move&&!busy&&!detail;
-   const bar=span&&!!i.start&&!detail&&view!=='日';
+
    const tone=deadline(i,today).tone;
-   return <button key={i.key} style={!detail&&view==='月'?{gridRow:2+(lanes.get(d)?.get(i.key)??0)}:undefined} aria-label={info(i)} onMouseEnter={e=>{
+   return <button key={i.key} aria-label={info(i)} onMouseEnter={e=>{
       const box=e.currentTarget.getBoundingClientRect();
-      showPreview({text:info(i),x:Math.max(8,Math.min(box.left,window.innerWidth-308)),y:box.bottom+245<window.innerHeight?box.bottom+6:Math.max(6,box.top-240)});
-    }} onMouseLeave={()=>showPreview(null)} className={'wc-chip '+tone+(bar?' bar':'')+(bar&&start(i)<d?' prev':'')+(bar&&end(i)>d?' next':'')}
+      showPreview({rows:[i],date:"",box});
+    }} onMouseLeave={()=>showPreview(null)} className={'wc-chip '+tone}
     draggable={move} onDragStart={e=>{
-     showPreview(null);const edge=(e.target as HTMLElement).dataset.edge as Edge|undefined;
-     drag.current={key:i.key,edge:edge||(bar?'bar':'end'),from:d,revision};
+     showPreview(null);
+     drag.current={key:i.key,edge:'end',from:d,revision};
      e.dataTransfer.setData('text/plain',kinds[i.kind]);e.dataTransfer.effectAllowed='move';
-    }} onDragEnd={()=>drag.current=null} onClick={()=>open(i.kind,i.id)}>
-    {bar&&move&&start(i)===d&&<i draggable data-edge="start" title="拖动开始日期"/>}
+    }} onDragEnd={()=>drag.current=null} onClick={()=>{showPreview(null);open(i.kind,i.id)}}>
+    {detail?<><div className="wc-meta"><b>{kinds[i.kind]}</b><em>{deadline(i,today).label}</em></div>
+    <strong>{label(i.title)}</strong><small>{[label(projects.get(i.project)||''),names(i),i.progress!=null?i.progress+'%':''].filter(Boolean).join(' · ')}</small></>:<>
     <span>{i.done?'✓':symbols[i.kind]} {label(i.title)}</span>
-    {(detail||view!=='月')&&<small>{[names(i),i.progress!=null?i.progress+'%':'',deadline(i,today).label].filter(Boolean).join(' · ')}</small>}
-    {(detail||view==='日')&&<small>{label(projects.get(i.project)||'')} {label(i.note)}</small>}
-    {bar&&move&&end(i)===d&&i.due&&<i draggable data-edge="end" title="拖动截止日期"/>}
+    {view!=='月'&&<small>{[names(i),i.progress!=null?i.progress+'%':'',deadline(i,today).label].filter(Boolean).join(' · ')}</small>}
+    {view==='日'&&<small>{label(projects.get(i.project)||'')} {label(i.note)}</small>}
+    </>}
    </button>;
  }
  function toggle(options:string[],value:string,change:(s:string)=>void){
   return <div className="tt-view-switch">{options.map(v=><button key={v} aria-pressed={v===value} onClick={()=>change(v)}>{v}</button>)}</div>;
  }
- const step=(n:number)=>pick(view==='月'?month(day,n):shiftDate(day,n*(view==='周'?7:1)));
- const selected=on(day),late=items.filter(i=>!i.key.startsWith('start')&&deadline(i,today).tone==='overdue'),missing=items.filter(i=>!start(i));
- const week=['一','二','三','四','五','六','日'];
+ const step=(n:number)=>pick(view==='年'?month(day.slice(0,4)+'-01-01',12*n):view==='月'?month(day,n):shiftDate(day,n*(view==='周'?7:1)));
+ const selected=on(day),late=items.filter(i=>!i.key.startsWith('start')&&deadline(i,today).tone==='overdue'),missing=items.filter(i=>!i.due);
+ const week=['日','一','二','三','四','五','六'];
  return <section className="wc tm-card" onClick={()=>setMenu('')}>
  <div className="wc-tools">
  {toggle(['团队日历','个人日历'],personal?'个人日历':'团队日历',v=>setPersonal(v==='个人日历'))}
- {toggle(['节点','排期'],span?'排期':'节点',v=>setSpan(v==='排期'))}
  <button className="tm-button" onClick={()=>step(-1)}>‹</button>
- <strong>{view==='月'?day.slice(0,7).replace('-','年')+'月':view==='周'?date(first)+' – '+date(days[6]):date(day)}</strong>
+ <strong>{view==='年'?day.slice(0,4)+'年':view==='月'?day.slice(0,7).replace('-','年')+'月':view==='周'?date(first)+' – '+date(days[6]):date(day)}</strong>
  <button className="tm-button" onClick={()=>step(1)}>›</button>
  <button className="tm-button" onClick={()=>pick(today)}>今天</button>
- {toggle(['月','周','日'],view,setView)}
+ {toggle(['年','月','周','日'],view,setView)}
  <button className="tm-button" aria-pressed={panel} onClick={()=>setPanel(!panel)}>{panel?'收起日程':'展开日程'} · 未排期 {missing.length}</button>
  </div>
  <div className="wc-tools">
@@ -115,30 +100,64 @@ export default function WorkCalendar({data,today,me,busy,initial,canIssue,editDe
  <select aria-label="负责人" value={owner} onChange={e=>setOwner(e.target.value)}><option value="">全部负责人</option>{[...people].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
  <select aria-label="状态" value={status} onChange={e=>setStatus(e.target.value)}><option value="">全部状态</option><option value="open">未完成</option><option value="soon">七天内到期</option><option value="overdue">已逾期</option><option value="closed">已完成</option></select>
  <label><input type="checkbox" checked={parents} onChange={()=>setParents(!parents)}/> 显示上级任务</label>
- <small>● 任务　◆ 采购　■ 交办　{span?'拖动横条平移，拖动两端调整日期':'拖动节点修改截止日'}</small>
+ <small>● 任务　◆ 采购　■ 交办　{view==='年'?'圆点表示有节点，点击月份展开':'拖动节点修改日期'}</small>
  </div>
- {preview&&createPortal(<div className="wc-preview" style={{left:preview.x,top:preview.y}}>{preview.text}</div>,document.body)}
+ {preview&&createPortal(<div className="wc-preview" role="tooltip" ref={node=>{
+   if(!node)return;
+   const {box}=preview;
+   const left=box.right+10+node.offsetWidth<innerWidth?box.right+10:box.left-node.offsetWidth-10;
+   node.style.left=Math.max(6,left<6?Math.min(box.left,innerWidth-node.offsetWidth-6):left)+'px';
+   node.style.top=Math.max(6,Math.min(left<6?box.bottom+6:box.top,innerHeight-node.offsetHeight-6))+'px';
+ }}>
+ {preview.date?<><strong>{date(preview.date)} · {preview.rows.length} 项</strong>
+ {preview.rows.slice(0,5).map(i=><div className="wc-mini" key={i.key}>{symbols[i.kind]} {label(i.title)}</div>)}
+ {preview.rows.length>5&&<small>另有 {preview.rows.length-5} 项</small>}</>:preview.rows.map(i=>
+ <div key={i.key} className={deadline(i,today).tone}>
+ <div className="wc-meta"><b>{kinds[i.kind]}</b><em>{deadline(i,today).label}</em></div>
+ <strong>{label(i.title)}</strong>
+ {projects.get(i.project)&&<small>{label(projects.get(i.project)!)}</small>}
+ <dl><dt>负责人</dt><dd>{names(i)||'—'}</dd><dt>日期</dt><dd>{[i.start,i.due].filter(Boolean).map(v=>date(v!)).join(' — ')||'—'}</dd>
+ {i.progress!=null&&<><dt>进度</dt><dd><progress max="100" value={i.progress}/> {i.progress}%</dd></>}</dl>
+ {i.note&&<p>{label(i.note)}</p>}</div>)}
+ </div>,document.body)}
  {error&&<p role="alert">{error}</p>}
- <div className="wc-body"><div className="wc-scroll" onScroll={()=>showPreview(null)}><div className={'wc-grid '+(view==='日'?'single':'')}>
+ <div className="wc-body"><div className="wc-scroll" onScroll={()=>showPreview(null)}>{view==='年'?<div className="wc-year">
+ {Array.from({length:12},(_,n)=>{
+   const firstDay=month(day.slice(0,4)+'-01-01',n);
+   const count=new Date(Date.UTC(+day.slice(0,4),n+1,0)).getUTCDate();
+   const dates=Array.from({length:count},(_,j)=>shiftDate(firstDay,j));
+   return <section key={n}><button className="wc-month" onClick={()=>{pick(firstDay);setView('月')}}>{n+1} 月<small>{dates.reduce((sum,d)=>sum+on(d).length,0)} 项</small></button>
+   {week.map(w=><b key={w}>{w}</b>)}
+   {dates.map((d,j)=>{
+     const rows=on(d);
+     return <button key={d} aria-label={date(d)+' · '+rows.length+' 项'} aria-pressed={d===day}
+      style={j===0?{gridColumnStart:new Date(d).getUTCDay()+1}:undefined}
+      className={(d===today?'now ':'')+(rows.length?'marked ':'')+(rows.some(i=>deadline(i,today).tone==='overdue')?'late':'')}
+      onMouseEnter={e=>rows.length&&showPreview({rows,date:d,box:e.currentTarget.getBoundingClientRect()})}
+      onMouseLeave={()=>showPreview(null)} onClick={()=>{showPreview(null);pick(d);setPanel(true)}}>{j+1}</button>;
+   })}</section>;
+ })}
+ </div>:<div className={'wc-grid '+(view==='日'?'single':'')}>
  {view!=='日'&&week.map(v=><b key={v}>周{v}</b>)}
  {days.map((d,index)=>{
   const rows=on(d),overlap=conflicts(rows);
-  const visible=view==='月'?rows.filter(i=>lanes.get(d)!.get(i.key)!<3):rows;
-  return <div key={d} className={'wc-day '+(view==='月'?'monthly ':'')+(index%7>=5?'weekend ':'')+(day===d?'selected ':'')+(today===d?'today ':'')+(d.slice(0,7)!==day.slice(0,7)?'outside':'')}
+  const visible=view==='月'?rows.slice(0,3):rows;
+  return <div key={d} className={'wc-day '+(view==='月'?'monthly ':'')+([0,6].includes(new Date(d).getUTCDay())?'weekend ':'')+(day===d?'selected ':'')+(today===d?'today ':'')+(d.slice(0,7)!==day.slice(0,7)?'outside':'')}
    onClick={e=>{if(e.target===e.currentTarget){pick(d);setPanel(true);}}}
    onDragOver={e=>{if(drag.current){e.preventDefault();e.currentTarget.classList.add('target')}}}
    onDragLeave={e=>e.currentTarget.classList.remove('target')} onDrop={e=>{e.preventDefault();e.currentTarget.classList.remove('target');void drop(d)}}>
    <div className="wc-head" onClick={e=>{if(e.target===e.currentTarget){pick(d);setPanel(true)}}}><button onClick={()=>{pick(d);setPanel(true)}}>{view==='月'?Number(d.slice(-2)):date(d)}</button>
-   {(overlap||rows.length>=4)&&<button className="wc-alert" title={overlap?'排期重叠 · '+overlap:'当日事项集中'} onClick={()=>{pick(d);setPanel(true)}}>{overlap?'重叠':rows.length+' 项'}</button>}
+   {(overlap||rows.length>=4)&&<button className="wc-alert" title={overlap?'同人多项 · '+overlap:'当日事项集中'} onClick={()=>{pick(d);setPanel(true)}}>{overlap?'重叠':rows.length+' 项'}</button>}
    <button className="wc-add" disabled={busy} aria-label={d+' 添加'} onClick={e=>{e.stopPropagation();setMenu(menu===d?'':d)}}>＋</button></div>
    {menu===d&&<div className="wc-menu" style={index>=35?{top:"auto",bottom:30}:undefined}>{(['tasks','procurements','dispatches'] as const).map(k=><button key={k} disabled={busy||k==='dispatches'&&!canIssue} onClick={()=>create(k,d)}>添加{kinds[k]}</button>)}</div>}
    {visible.map(i=>chip(i,d))}
    {rows.length>visible.length&&<button className="wc-more" onClick={()=>{pick(d);setPanel(true)}}>+ {rows.length-visible.length} 更多</button>}
   </div>;
  })}
- </div></div>
- {panel&&<aside><strong>{date(day)} · {selected.length} 项</strong>
- {conflicts(selected)&&<p>排期重叠 · {conflicts(selected)}</p>}
+ </div>}</div>
+ {panel&&<aside><header><strong>{date(day)}</strong><small>周{week[new Date(day).getUTCDay()]} · {selected.length} 项</small></header>
+ {!selected.length&&<div className="wc-empty">当天暂无节点</div>}
+ {conflicts(selected)&&<p>同人多项 · {conflicts(selected)}</p>}
  {selected.map(i=>chip(i,day,true))}
  <details><summary>已逾期 · {late.length}</summary>{late.map(i=>chip(i,day,true))}</details>
  <details><summary>未排期 · {missing.length}</summary>{missing.map(i=>chip(i,day,true))}</details></aside>}
