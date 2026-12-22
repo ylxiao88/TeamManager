@@ -16,7 +16,7 @@ import PersonalOverview from "./PersonalOverview";
 import WorkReminders from './WorkReminders';
 import {buildWorkReminders} from './work-reminders';
 import ThemeToggle from './ThemeToggle';
-import {teamTaskDeadlines,todayInShanghai} from "./task-deadline";
+import {taskDeadline,teamTaskDeadlines,todayInShanghai} from "./task-deadline";
 import {useDeadlineToday} from "./TaskDeadline";
 import {WorkspaceFieldRuntime} from './TableFieldSource';
 import {WorkspaceActivities} from './WorkspaceActivities';
@@ -1046,7 +1046,8 @@ function Overview({projects,taskProjects,tasks,purchases,people,activities,perso
  const visibleTasks=tasks.filter(task=>!task.archived&&!task.deletedAt);
  const activeTasks=visibleTasks.filter(task=>(rollups.get(task.id)??task.progress)!==100&&!archivedProjects.has(task.projectId));
  const activePurchases=purchases.filter(purchase=>purchase.status==="active");
- const {upcoming,overdue}=teamTaskDeadlines(activeTasks,today);
+ const {upcoming,overdueTasks}=teamTaskDeadlines(activeTasks,today);
+ const recentTasks=[...overdueTasks,...upcoming];
  const entries=[
    {page:'projects',label:'项目管理',count:projects.length,note:`${projects.filter(project=>project.status==='active').length} 个进行中`,icon:FolderKanban},
    {page:'market',label:'市场开发',count:marketCount,note:`${marketPriorityCount} 条五星重点需求`,icon:Megaphone},
@@ -1063,15 +1064,15 @@ function Overview({projects,taskProjects,tasks,purchases,people,activities,perso
  </nav>
  <div className="tm-grid2"><section className="tm-card tm-section"><div className="tm-sectionhead"><div><h2>项目进展</h2><span>团队当前推进中的项目</span></div><button className="tm-button ghost" onClick={()=>onPage("projects")}>查看项目 <ChevronRight size={14}/></button></div>{projects.length?<div className="tm-list">{projects.slice(0,5).map(p=>{const progress=projectProgress(p,tasks,rollups);return <button key={p.id} className="tm-listitem" style={{border:0,background:"transparent",textAlign:"left",cursor:"pointer"}} onClick={()=>goProject(p.id)}><span className="tm-projectmark"><FolderKanban size={15}/></span><span style={{flex:1}}><span className="tm-primarytext"><TaskReferenceText text={p.name} links={false}/></span><span className="tm-secondary">负责人：{personById(p.ownerId)?.name||"未分配"} · 截止 {fmtDate(p.dueDate)}</span></span><span style={{width:130}}><Progress value={progress}/></span></button>})}</div>:<Empty title="还没有项目" description="创建第一个项目，开始组织团队工作。" action={<button className="tm-button primary" onClick={onCreateProject}><Plus size={14}/>创建项目</button>}/>}</section>
  <section className="tm-card tm-section" aria-label="近期任务">
-   <div className="tm-sectionhead"><div><h2>近期任务</h2><span>7 天内到期{overdue>0&&<> · <span className="tm-overview-overdue">{overdue} 项已逾期</span></>}</span></div>
+   <div className="tm-sectionhead"><div><h2>近期任务</h2><span>{upcoming.length} 项 7 天内到期{overdueTasks.length>0&&<> · <span className="tm-overview-overdue">{overdueTasks.length} 项已逾期</span></>}</span></div>
      <button className="tm-button ghost" disabled={!projects.length} onClick={onCreateTask}>新建 <Plus size={14}/></button>
    </div>
-   {upcoming.length?<div className="tm-list">{upcoming.slice(0,5).map(task=><button key={task.id} className="tm-listitem"
+   {recentTasks.length?<div className="tm-list" style={{maxHeight:320,overflowY:"auto"}}>{recentTasks.map(task=><button key={task.id} className="tm-listitem"
      style={{border:0,background:"transparent",textAlign:"left"}} title="定位到任务跟踪" onClick={()=>onTask(task.id)}>
      <span className="tm-timeline-dot"/><span style={{flex:1}}><span className="tm-primarytext"><TaskReferenceText text={task.title} links={false}/></span>
        <span className="tm-secondary">{projectByLabel(taskProjects,task.projectId)} · {personById(task.ownerId)?.name||"未分配"}</span></span>
-     <span className="tm-secondary">{fmtDate(task.dueDate)}</span></button>)}</div>
-     :<Empty title="未来 7 天暂无到期任务" description=""/>}
+     <span className="tm-secondary" style={{textAlign:"right"}}>{task.dueDate<today&&<><strong className="tm-overview-overdue">{taskDeadline(task,today).label}</strong><br/></>}{fmtDate(task.dueDate)}</span></button>)}</div>
+     :<Empty title="暂无逾期或未来 7 天到期的任务" description=""/>}
  </section></div>
  <WorkspaceActivities scope="recent" activities={activities} onOpenAll={()=>onPage('activity')}/>
  </>;}
