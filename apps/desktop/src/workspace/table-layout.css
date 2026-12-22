@@ -28,8 +28,8 @@
 .pt-progress{display:grid;grid-template-columns:minmax(0,1fr) 5ch;align-items:center;column-gap:9px;padding-inline:3px}
 .pt-progress .ant-slider{min-width:0;margin:6px 2px}
 .pt-progress-value{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:end}
-.task-tracking-table .tt-insert-button:disabled,.pt-table .tt-insert-button:disabled{visibility:hidden}
-:is(.task-tracking-table,.pt-table) .tt-insert-row:has(.tt-insert-button:disabled) td::before{opacity:0}
+.tt-insert-row .tt-insert-button:disabled{visibility:hidden}
+.tt-insert-row:has(.tt-insert-button:disabled) td::before{opacity:0}
 .pt-progress-error{grid-column:1/-1;color:var(--red, #a13c35)}
 .tm-shell .tm-top{justify-content:flex-end}
 .tt-inline-mention{position:relative}
