@@ -9,7 +9,7 @@
 .wc-grid.single{grid-template-columns:1fr;min-width:0}
 .wc-grid b{text-align:center;padding:9px}
 .wc-day{position:relative;min-height:114px;box-shadow:inset 0 0 0 .5px var(--line);padding:4px}
-.wc-day.weekend{background:var(--canvas)}
+.wc-day.weekend:not(.outside){background:var(--canvas)}
 .wc-day.selected,.wc-day.target{box-shadow:inset 0 0 0 1.5px var(--brand)}
 .wc-day.target{background:#4787fd20}
 .wc-head{gap:2px;height:26px}
@@ -69,6 +69,16 @@
 .wc-empty{text-align:center;padding:22px 0}
 .wc-body aside details{border-top:1px solid var(--line)}
 .wc-day.monthly:not(.outside) .wc-head button:first-child{font-weight:600}
-.wc-day.monthly.outside:not(.target){background:color-mix(in srgb,var(--ink,#17233d) 7%,var(--surface,#fff))}
-.wc-day.outside:not(.today) .wc-head button:first-child{color:color-mix(in srgb,var(--ink,#17233d) 60%,var(--surface,#fff));font-size:12px}
-.wc-day.outside:not(:hover):not(:focus-within) .wc-chip:not(.overdue){opacity:.72}
+.wc-day.outside:not(.today) .wc-head button:first-child{
+  color:color-mix(in srgb,var(--muted,#68758b) 85%,var(--brand,#376ada));
+  background:color-mix(in srgb,var(--brand,#376ada) 6%,transparent);
+  border-radius:6px;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  transition:background-color .15s,color .15s;
+}
+.wc-day.outside:not(.today) .wc-head button:first-child:is(:hover,:focus-visible){
+  background:color-mix(in srgb,var(--brand,#376ada) 12%,transparent);
+  color:var(--brand);
+}
+.wc-day.outside:not(:hover):not(:focus-within) .wc-chip:not(.overdue){opacity:.8}
