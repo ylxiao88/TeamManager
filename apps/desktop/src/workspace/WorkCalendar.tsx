@@ -140,13 +140,14 @@ export default function WorkCalendar({data,today,me,busy,initial,canIssue,editDe
  </div>:<div className={'wc-grid '+(view==='日'?'single':'')}>
  {view!=='日'&&week.map(v=><b key={v}>周{v}</b>)}
  {days.map((d,index)=>{
+  const outside=view==='月'&&d.slice(0,7)!==day.slice(0,7);
   const rows=on(d),overlap=conflicts(rows);
   const visible=view==='月'?rows.slice(0,3):rows;
-  return <div key={d} className={'wc-day '+(view==='月'?'monthly ':'')+([0,6].includes(new Date(d).getUTCDay())?'weekend ':'')+(day===d?'selected ':'')+(today===d?'today ':'')+(d.slice(0,7)!==day.slice(0,7)?'outside':'')}
+  return <div key={d} className={'wc-day '+(view==='月'?'monthly ':'')+([0,6].includes(new Date(d).getUTCDay())?'weekend ':'')+(day===d?'selected ':'')+(today===d?'today ':'')+(outside?'outside':'')}
    onClick={e=>{if(e.target===e.currentTarget){pick(d);setPanel(true);}}}
    onDragOver={e=>{if(drag.current){e.preventDefault();e.currentTarget.classList.add('target')}}}
    onDragLeave={e=>e.currentTarget.classList.remove('target')} onDrop={e=>{e.preventDefault();e.currentTarget.classList.remove('target');void drop(d)}}>
-   <div className="wc-head" onClick={e=>{if(e.target===e.currentTarget){pick(d);setPanel(true)}}}><button onClick={()=>{pick(d);setPanel(true)}}>{view==='月'?Number(d.slice(-2)):date(d)}</button>
+   <div className="wc-head" onClick={e=>{if(e.target===e.currentTarget){pick(d);setPanel(true)}}}><button onClick={()=>{pick(d);setPanel(true)}}>{outside?date(d).split('/').slice(1).join('/'):view==='月'?Number(d.slice(-2)):date(d)}</button>
    {(overlap||rows.length>=4)&&<button className="wc-alert" title={overlap?'同人多项 · '+overlap:'当日事项集中'} onClick={()=>{pick(d);setPanel(true)}}>{overlap?'重叠':rows.length+' 项'}</button>}
    <button className="wc-add" disabled={busy} aria-label={d+' 添加'} onClick={e=>{e.stopPropagation();setMenu(menu===d?'':d)}}>＋</button></div>
    {menu===d&&<div className="wc-menu" style={index>=35?{top:"auto",bottom:30}:undefined}>{(['tasks','procurements','dispatches'] as const).map(k=><button key={k} disabled={busy||k==='dispatches'&&!canIssue} onClick={()=>create(k,d)}>添加{kinds[k]}</button>)}</div>}
