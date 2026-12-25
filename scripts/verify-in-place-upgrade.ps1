@@ -15,7 +15,9 @@ $id = [Guid]::NewGuid().ToString('N')
 $identity = "TeamManager-UpgradeTest-$id"
 $product = "$($config.productName) $id"
 $base = Join-Path $repo "docs/verification/runs/in-place-upgrade/$id"
-$installDir = Join-Path $base 'Installed Client'
+$chinesePath = -join ([char[]](0x4E2D, 0x6587, 0x20, 0x5B89, 0x88C5, 0x76EE, 0x5F55))
+$conflictPathName = -join ([char[]](0x53E6, 0x4E00, 0x5904, 0x5B89, 0x88C5))
+$installDir = Join-Path $base $chinesePath
 $otherDir = Join-Path $base 'Wrong Client'
 $fixture = Join-Path $base 'fixture.exe'
 $reg = [Microsoft.Win32.RegistryKey]::OpenBaseKey('CurrentUser', 'Registry64')
@@ -105,7 +107,7 @@ Section
 SectionEnd
 '@
     $markerSource = Join-Path $base 'uninstaller-sentinel.nsi'
-    [IO.File]::WriteAllText($markerSource, $markerScript.Replace('@@OUTPUT@@', $oldUninstaller).Replace('@@MARKER@@', $marker))
+    [IO.File]::WriteAllText($markerSource, $markerScript.Replace('@@OUTPUT@@', $oldUninstaller).Replace('@@MARKER@@', $marker), [Text.UTF8Encoding]::new($true))
     Compile $markerSource
     $previousUninstallerHash = Hash $oldUninstaller
     $dataHash = Hash $data
@@ -148,7 +150,7 @@ VIAddVersionKey FileVersion "@@HIGH@@"
 Section
 SectionEnd
 '@
-    [IO.File]::WriteAllText($higher, $higherSource.Replace('@@OUTPUT@@', $exe).Replace('@@HIGH@@', $futureVersion))
+    [IO.File]::WriteAllText($higher, $higherSource.Replace('@@OUTPUT@@', $exe).Replace('@@HIGH@@', $futureVersion), [Text.UTF8Encoding]::new($true))
     Compile $higher
     SetRegistration 'DisplayVersion' $oldVersion
     $higherHash = Hash $exe
@@ -172,7 +174,45 @@ SectionEnd
     Require ((Value $uninstallKey 'UninstallString') -ceq ('"' + (Join-Path $installDir 'uninstall.exe') + '"')) 'Legacy upgrade did not repair UninstallString'
     Require ((Value $uninstallKey 'MainBinaryName') -eq 'tm-desktop.exe') 'Legacy upgrade did not restore MainBinaryName'
     Require ((Value $productKey '') -eq $installDir) 'Legacy upgrade did not restore the product key'
+    Require ((Value $uninstallKey 'DisplayName') -ceq $product) 'Legacy upgrade did not refresh DisplayName'
     $results.Add('Older registrations without MainBinaryName, quotes or directory preference upgrade and are repaired')
+
+    # Same-version reinstall repairs the registration in place.
+    Require ((Install '/S /NS') -eq 0) 'Same-version reinstall failed'
+    Require ((Hash $exe) -eq (Hash $newBinary)) 'Same-version reinstall did not keep the executable'
+    $results.Add('Same-version repair install succeeds in place')
+
+    # Legacy product-name registration keys from older Tauri templates.
+    $legacyUninstallKey = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$product"
+    $legacyProductKey = "Software\team\$product"
+    $reg.DeleteSubKey($uninstallKey, $false)
+    $reg.DeleteSubKey($productKey, $false)
+    $lu = $reg.CreateSubKey($legacyUninstallKey)
+    try {
+        $lu.SetValue('DisplayName', $product)
+        $lu.SetValue('DisplayVersion', $oldVersion)
+        $lu.SetValue('InstallLocation', ('"' + $installDir + '"'))
+        $lu.SetValue('UninstallString', ('"' + (Join-Path $installDir 'uninstall.exe') + '"'))
+        $lu.SetValue('MainBinaryName', 'tm-desktop.exe')
+    } finally { $lu.Dispose() }
+    $lp = $reg.CreateSubKey($legacyProductKey)
+    try { $lp.SetValue('', $installDir) } finally { $lp.Dispose() }
+    Require ((Install '/S /NS') -eq 0) 'Legacy product-name registration was not migrated'
+    Require ((Hash $exe) -eq (Hash $newBinary)) 'Legacy migration replaced the wrong executable'
+    Require ((Value $uninstallKey 'DisplayVersion') -eq $config.version) 'Legacy migration did not write the current registration'
+    Require ((Value $productKey '') -eq $installDir) 'Legacy migration did not write the current product key'
+    Require (-not [bool]$reg.OpenSubKey($legacyUninstallKey)) 'Legacy uninstall key was not migrated'
+    Require (-not [bool]$reg.OpenSubKey($legacyProductKey)) 'Legacy product key was not migrated'
+    $results.Add('Legacy product-name registration keys are recognized and migrated')
+
+    # Uninstaller missing while the registration is intact.
+    SetRegistration 'DisplayVersion' $oldVersion
+    Remove-Item -LiteralPath $oldUninstaller
+    Require ((Install '/S /NS') -eq 0) 'Missing uninstaller blocked upgrade'
+    Require ((Hash $exe) -eq (Hash $newBinary)) 'Missing-uninstaller upgrade did not replace the executable'
+    Require (Test-Path -LiteralPath $oldUninstaller) 'Missing-uninstaller upgrade did not recreate the uninstaller'
+    Require ((Value $uninstallKey 'DisplayVersion') -eq $config.version) 'Missing-uninstaller upgrade did not update the registration'
+    $results.Add('A missing uninstaller is recreated after confirming the installation')
 
     # Partial uninstall: uninstall record removed but the program still in the
     # registered directory.
@@ -183,6 +223,17 @@ SectionEnd
     Require (Test-Path -LiteralPath $oldUninstaller) 'Partial uninstall upgrade did not recreate the uninstaller'
     Require ((Value $uninstallKey 'DisplayVersion') -eq $config.version) 'Partial uninstall upgrade did not restore registration'
     $results.Add('A leftover program upgrades and restores its registration without an uninstall record')
+
+    # Conflicting valid registrations must fail without touching the program.
+    $otherValid = Join-Path $base $conflictPathName
+    [void](New-Item -ItemType Directory -Path $otherValid)
+    Copy-Item -LiteralPath $newBinary -Destination (Join-Path $otherValid 'tm-desktop.exe') -Force
+    $beforeConflict = Hash $exe
+    SetRegistration 'InstallLocation' $otherValid
+    Require ((Install '/S /NS') -ne 0) 'Conflicting valid install directories were not rejected'
+    Require ((Hash $exe) -eq $beforeConflict) 'Conflict refusal modified the executable'
+    SetRegistration 'InstallLocation' ('"' + $installDir + '"')
+    $results.Add('Conflicting valid install directories are reported instead of overwritten')
 
     $reg.DeleteSubKey($uninstallKey, $false)
     Remove-Item -LiteralPath $exe, $oldUninstaller
@@ -196,8 +247,10 @@ SectionEnd
     foreach ($group in $results) { Write-Output "PASS $group" }
     Write-Output "Evidence: $base"
 } finally {
-    # Delete only the two GUID-suffixed current-user keys created by this fixture.
+    # Delete only the GUID-suffixed current-user keys created by this fixture.
     $reg.DeleteSubKey($uninstallKey, $false)
     $reg.DeleteSubKey($productKey, $false)
+    $reg.DeleteSubKey("Software\Microsoft\Windows\CurrentVersion\Uninstall\$product", $false)
+    $reg.DeleteSubKey("Software\team\$product", $false)
     $reg.Dispose()
 }

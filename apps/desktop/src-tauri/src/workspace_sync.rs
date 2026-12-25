@@ -83,6 +83,10 @@ struct Queue {
     corrections: BTreeMap<String, String>,
     #[serde(default)]
     rejected: BTreeSet<String>,
+    // Rejected edits already proven absent from the complete NAS active journal.
+    // Keeps a confirmed conflict from triggering a full archive replay on every poll.
+    #[serde(default)]
+    rejected_inactive: BTreeSet<String>,
     settled: BTreeMap<String, String>,
     issues: BTreeMap<String, String>,
     preview: Option<Value>,
@@ -884,6 +888,51 @@ impl Queue {
             && !self.authority_issues.contains_key(key) && self.apply_order.iter().any(|k| k == key)
     }
 
+    // Reconcile against a complete active server order. The caller must only
+    // pass an order that includes every active operation (never a delta that
+    // omits keys the client already knows).
+    fn apply_full_journal(&mut self, order: Vec<String>, device: DeviceId) -> bool {
+        let current: BTreeSet<_> = order.iter().collect();
+        let mut changed = false;
+        let retired: Vec<_> = self.nas_journal.iter().filter(|key| !current.contains(*key))
+            .cloned().collect();
+        changed |= !retired.is_empty();
+        for key in retired {
+            self.nas_journal.remove(&key);
+            if self.pending.get(&key).is_some_and(|packet| packet.operation.author == device) {
+                // An old published local edit lacking an administrator receipt
+                // still requires the author's decision after a checkpoint change.
+                changed |= self.rejected.insert(key.clone());
+                changed |= self.rejected_inactive.insert(key);
+            } else {
+                changed |= self.pending.remove(&key).is_some();
+            }
+        }
+        // An active key in the complete order proves the server still holds it,
+        // including edits that a partial archive page had previously hidden.
+        for key in &order {
+            if self.pending.contains_key(key) && self.nas_journal.insert(key.clone()) {
+                changed = true;
+            }
+            if self.rejected.remove(key) {
+                changed = true;
+            }
+            if self.rejected_inactive.remove(key) {
+                changed = true;
+            }
+        }
+        for key in self.rejected.clone() {
+            if self.pending.contains_key(&key) && !current.contains(&key)
+                && self.rejected_inactive.insert(key)
+            {
+                changed = true;
+            }
+        }
+        changed |= self.journal_order != order;
+        self.journal_order = order;
+        changed
+    }
+
     #[cfg(test)]
     fn pending_counts(&self, device: DeviceId) -> (usize, usize) {
         let local = self.pending.values().filter(|packet| packet.operation.author == device).count();
@@ -955,6 +1004,7 @@ impl Queue {
 
     fn settle(&mut self, key: String, digest: String) {
         self.rejected.remove(&key);
+        self.rejected_inactive.remove(&key);
         self.corrections.remove(&key);
         self.accepted_team.remove(&key);
         self.nas_journal.remove(&key);
@@ -992,6 +1042,7 @@ impl Queue {
                     // Keep the author's original payload for comparison and
                     // re-editing even if they missed the initial conflict.
                     changed |= self.rejected.insert(key.to_owned());
+                    self.rejected_inactive.insert(key.to_owned());
                     self.nas_journal.remove(key);
                     continue;
                 }
@@ -1207,6 +1258,7 @@ fn normalize_queue(state: &AppState, peer: &ContentPeer, base: &Value, queue: &m
         queue.pending.retain(|_, packet| peer.active_devices.contains(&packet.operation.author));
         queue.nas_journal.retain(|key| queue.pending.contains_key(key));
         queue.rejected.retain(|key| queue.pending.contains_key(key));
+        queue.rejected_inactive.retain(|key| queue.pending.contains_key(key));
         queue.corrections.retain(|key, _| queue.pending.contains_key(key));
         queue.authority_issues.retain(|key, _| queue.pending.contains_key(key));
         changed = true;
@@ -1700,6 +1752,62 @@ mod tests {
         assert_eq!(status_snapshot(&answer, (7, 10), (7, 10)), Err(("snapshot_missing", true)));
         answer["snapshot"]["peerReceiptHead"] = json!(13);
         assert_eq!(status_snapshot(&answer, (7, 10), (7, 10)), Ok(Some(&answer["snapshot"])));
+    }
+
+    #[test]
+    fn full_archive_order_keeps_published_edits_and_clears_false_rejections() {
+        let local = DeviceKey::generate();
+        let remote = DeviceKey::generate();
+        let device = local.device_id();
+        let peer = ContentPeer {
+            group_id: "team".into(),
+            device_id: device,
+            is_admin: false,
+            active_devices: vec![device, remote.device_id()],
+        };
+        let operation = |author: &DeviceKey| {
+            let op = Operation {
+                group: peer.group_id.clone(),
+                author: author.device_id(),
+                actor: None,
+                id: ProjectId::new().to_string(),
+                at: "2026-12-03T00:00:00Z".into(),
+                action: "save_task".into(),
+                payload: json!({}),
+                changes: json!([]),
+            };
+            SignedOperation { signature: author.sign(&op.bytes().unwrap()).to_vec(), operation: op }
+        };
+        let active = operation(&local);
+        let active_key = active.operation.key();
+        let falsely_rejected = operation(&local);
+        let falsely_rejected_key = falsely_rejected.operation.key();
+        let withdrawn = operation(&local);
+        let withdrawn_key = withdrawn.operation.key();
+        let relayed = operation(&remote);
+        let relayed_key = relayed.operation.key();
+        let mut queue = Queue {
+            nas_journal: [active_key.clone(), relayed_key.clone(), withdrawn_key.clone()]
+                .into_iter().collect(),
+            rejected: [falsely_rejected_key.clone(), withdrawn_key.clone()].into_iter().collect(),
+            ..Queue::default()
+        };
+        for packet in [active, falsely_rejected, withdrawn, relayed] {
+            queue.pending.insert(packet.operation.key(), packet);
+        }
+
+        assert!(queue.apply_full_journal(vec![active_key.clone(), falsely_rejected_key.clone(), relayed_key.clone()], device));
+        assert!(queue.nas_journal.contains(&active_key));
+        assert!(queue.nas_journal.contains(&falsely_rejected_key));
+        assert!(queue.nas_journal.contains(&relayed_key));
+        assert!(!queue.rejected.contains(&falsely_rejected_key));
+        assert!(!queue.nas_journal.contains(&withdrawn_key));
+        assert!(queue.rejected.contains(&withdrawn_key));
+        assert!(queue.rejected_inactive.contains(&withdrawn_key));
+        assert_eq!(queue.journal_order, vec![active_key, falsely_rejected_key, relayed_key]);
+        // The same complete order remains stable and does not mark live edits inactive.
+        assert!(!queue.apply_full_journal(queue.journal_order.clone(), device));
+        assert!(queue.rejected_inactive.iter().all(|key| key == &withdrawn_key));
     }
 
     #[test]

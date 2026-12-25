@@ -71,6 +71,9 @@ ${StrLoc}
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${INSTALLIDENTITY}"
 !define MANUKEY "Software\${MANUFACTURER}"
 !define MANUPRODUCTKEY "${MANUKEY}\${INSTALLIDENTITY}"
+; 旧版 Tauri 模板默认以产品名作为卸载键与目录偏好键，升级时需要识别并迁移。
+!define LEGACYUNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCTNAME}"
+!define LEGACYMANUPRODUCTKEY "${MANUKEY}\${PRODUCTNAME}"
 !define UNINSTALLERSIGNCOMMAND "{{uninstaller_sign_cmd}}"
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define STARTMENUFOLDER "{{start_menu_folder}}"
@@ -82,6 +85,11 @@ Var ExistingInstallDir
 Var InstallerMutex
 Var PendingBinary
 Var OldMainBinaryName
+Var InstallCandidateCount
+Var InstallCandidateDir
+Var InstallConflictDir
+Var InstallIdentityIssue
+Var InstallLogBuffer
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -463,39 +471,29 @@ Section Install
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}
 
-  ; The previous uninstaller and registration still target this exact executable.
-  ${If} $ExistingInstallDir != ""
+  ; 升级时保留已有卸载程序，仅在缺失时重建；登记信息始终重新写入并修复。
+  ${If} $ExistingInstallDir == ""
     ClearErrors
-    WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
-    IfErrors registration_failed
-    WriteRegStr SHCTX "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-    IfErrors registration_failed
-    ; Repair legacy or partial registration so later upgrades can find the
-    ; installation, and recreate a missing uninstaller without replacing an
-    ; existing one.
-    WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
-    WriteRegStr SHCTX "${UNINSTKEY}" "MainBinaryName" "${MAINBINARYNAME}.exe"
-    WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
-    WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$\"$INSTDIR$\""
-    WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
-    IfFileExists "$INSTDIR\uninstall.exe" registration_done
     WriteUninstaller "$INSTDIR\uninstall.exe"
     IfErrors registration_failed
-    Goto registration_done
+  ${Else}
+    IfFileExists "$INSTDIR\uninstall.exe" tm_uninstaller_ready
+    ClearErrors
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+    IfErrors uninstaller_failed
+    tm_uninstaller_ready:
   ${EndIf}
 
-  ; Create uninstaller for a new installation.
   ClearErrors
-  WriteUninstaller "$INSTDIR\uninstall.exe"
-  IfErrors registration_failed
-
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
+  IfErrors registration_failed
 
   !if "${INSTALLMODE}" == "both"
     ; Save install mode to be selected by default for the next installation such as updating
     ; or when uninstalling
     WriteRegStr SHCTX "${UNINSTKEY}" $MultiUser.InstallMode 1
+    IfErrors registration_failed
   !endif
 
   ; Save current MAINBINARYNAME for future updates
@@ -523,7 +521,12 @@ Section Install
     WriteRegStr SHCTX "${UNINSTKEY}" "HelpLink" "${HOMEPAGE}"
   !endif
 
-  registration_done:
+  ; 迁移旧版以产品名为键名的安装登记。
+  Call MigrateLegacyRegistration
+
+  Push "registration updated: dir=$INSTDIR version=${VERSION}"
+  Call TMWriteLog
+
   ; Create start menu shortcut
   !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
     Call CreateOrUpdateStartMenuShortcut
@@ -547,7 +550,16 @@ Section Install
   Goto install_done
 
   registration_failed:
-    MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已写入，但更新 Windows 安装登记失败。请检查当前账号对安装登记的权限后重试。" /SD IDOK
+    Push "TM-INST-008 registration write failed: $INSTDIR"
+    Call TMWriteLog
+    MessageBox MB_OK|MB_ICONEXCLAMATION "程序文件已写入，但更新 Windows 安装登记失败（TM-INST-008）。请检查当前账号对安装登记的权限后重试。" /SD IDOK
+    SetErrorLevel 1
+    Quit
+
+  uninstaller_failed:
+    Push "TM-INST-005 uninstaller write failed: $INSTDIR"
+    Call TMWriteLog
+    MessageBox MB_OK|MB_ICONEXCLAMATION "无法写入卸载程序（TM-INST-005）。请检查安装目录权限后重试。" /SD IDOK
     SetErrorLevel 1
     Quit
   install_done:

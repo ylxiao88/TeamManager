@@ -101,6 +101,9 @@ struct ArchiveStage {
     pages: usize,
     items: usize,
     bytes: usize,
+    // The staged replay starts at sequence zero and returns the complete active order.
+    #[serde(default)]
+    full: bool,
 }
 
 enum ArchiveRead {
@@ -348,22 +351,7 @@ fn merge(
     if let Some(delta) = archive {
         let order = reply.journal.take().ok_or_else(invalid)?;
         if delta.reset {
-            let current: BTreeSet<_> = order.iter().collect();
-            let retired: Vec<_> = queue.nas_journal.iter().filter(|key| !current.contains(key))
-                .cloned().collect();
-            changed |= !retired.is_empty();
-            for key in retired {
-                queue.nas_journal.remove(&key);
-                if queue.pending.get(&key).is_some_and(|packet| packet.operation.author == peer.device_id) {
-                    // An old published local edit lacking an administrator receipt
-                    // still requires the author's decision after a checkpoint change.
-                    queue.rejected.insert(key);
-                } else {
-                    queue.pending.remove(&key);
-                }
-            }
-            changed |= queue.journal_order != order;
-            queue.journal_order = order;
+            changed |= queue.apply_full_journal(order, peer.device_id);
         } else {
             let present: BTreeSet<_> = queue.journal_order.iter().collect();
             if order.iter().any(|key| present.contains(key)) {
@@ -385,19 +373,7 @@ fn merge(
         if queue.journal_order != order {
             // 有序日志收缩（例如 NAS 状态从旧备份恢复）时，丢失的 key 必须退场，
             // 否则它们仍被当作已发布而永不重传，还占用待同步容量。
-            let current: BTreeSet<_> = order.iter().collect();
-            let retired: Vec<_> = queue.nas_journal.iter().filter(|key| !current.contains(key))
-                .cloned().collect();
-            for key in retired {
-                queue.nas_journal.remove(&key);
-                if queue.pending.get(&key).is_some_and(|packet| packet.operation.author == peer.device_id) {
-                    queue.rejected.insert(key);
-                } else {
-                    queue.pending.remove(&key);
-                }
-            }
-            queue.journal_order = order;
-            changed = true;
+            changed |= queue.apply_full_journal(order, peer.device_id);
         }
     }
     let current_order = &queue.journal_order;
@@ -533,8 +509,11 @@ fn read_archive_page(
         discard_archive_stage(store, group, stage.pages)?;
         stage = ArchiveStage::default();
     }
-    let reset = page.context != committed.context;
-    let mut cursor = if page.context == requested.context {
+    // A replay starting at sequence zero (context change or explicit full
+    // refresh) must collect every page before it can replace the journal order.
+    let full = page.context != committed.context || page.after == 0
+        || (continues_stage && stage.full);
+    let mut cursor = if page.context == requested.context && page.after != 0 {
         requested.clone()
     } else {
         ArchiveCursor::default()
@@ -553,8 +532,8 @@ fn read_archive_page(
     if keys.iter().collect::<BTreeSet<_>>().len() != keys.len() {
         return Err(invalid());
     }
-    if !reset {
-        return Ok(ArchiveRead::Ready(ArchiveDelta { cursor, reset, more: !page.complete }));
+    if !full {
+        return Ok(ArchiveRead::Ready(ArchiveDelta { cursor, reset: false, more: !page.complete }));
     }
     if stage.items + packets.len() > MAX_ARCHIVE_REPLAY_ITEMS ||
         stage.bytes + bytes > MAX_ARCHIVE_REPLAY_BYTES
@@ -569,6 +548,7 @@ fn read_archive_page(
         stage.pages += 1;
         stage.items += packets.len();
         stage.bytes += bytes;
+        stage.full = full;
         write(store, group, ARCHIVE_STAGE, &stage)?;
         return Ok(ArchiveRead::Staged);
     }
@@ -588,7 +568,7 @@ fn read_archive_page(
         reply.operations = Some(complete);
         reply.journal = Some(keys);
     }
-    Ok(ArchiveRead::Ready(ArchiveDelta { cursor, reset, more: false }))
+    Ok(ArchiveRead::Ready(ArchiveDelta { cursor, reset: full, more: false }))
 }
 
 fn verified_stored(reply: &mut Answer, request: &Exchange) -> IpcResult<Vec<String>> {
@@ -696,7 +676,7 @@ pub(crate) async fn nas_round(state: &AppState) -> IpcResult<()> {
             current(state, &connection, &peer)?;
         }
         let stored = verified_stored(&mut reply, &req)?;
-        let archive = if req.archive.is_some() {
+        let mut archive = if req.archive.is_some() {
             Some(verify_archive_page(&req, &reply, &peer.group_id, admin)?)
         } else {
             if !peer.is_admin {
@@ -704,6 +684,29 @@ pub(crate) async fn nas_round(state: &AppState) -> IpcResult<()> {
             }
             None
         };
+        if !peer.is_admin && let Some(page) = archive.as_ref() {
+            let context_changed = req.archive.as_ref()
+                .is_some_and(|cursor| cursor.context != page.context);
+            let needs_reconcile = {
+                let _gate = state.collaboration_gate.lock().await;
+                let queue: Queue = read(&state.store, &peer.group_id, STORE)?;
+                queue.rejected.iter().any(|key| {
+                    queue.pending.contains_key(key) && !queue.rejected_inactive.contains(key)
+                })
+            };
+            // Archive pages omit keys listed in `known`. A context change or a
+            // conflict reconciliation needs the complete active order, so replay
+            // once with an empty known set instead of treating known edits as gone.
+            if (context_changed && !req.known.is_empty()) || needs_reconcile {
+                let mut fetch = req.clone();
+                fetch.operations.clear();
+                fetch.known.clear();
+                fetch.archive = Some(ArchiveCursor::default());
+                reply = exchange(&connection, &peer.group_id, &fetch, Some(&state.device_key)).await?;
+                current(state, &connection, &peer)?;
+                archive = Some(verify_archive_page(&fetch, &reply, &peer.group_id, admin)?);
+            }
+        }
         let roster: tm_workgroup::Roster =
             serde_json::from_str(&reply.roster).map_err(|_| invalid())?;
         let admin = roster.admin;
@@ -1026,6 +1029,71 @@ mod tests {
         assert!(!delta.more);
         assert_eq!(delta.cursor.after, 2);
         assert_eq!(second.journal.unwrap(), vec![first_key, second_key]);
+    }
+
+    #[test]
+    fn full_archive_replay_rebuilds_order_without_a_context_change() {
+        let device = DeviceKey::generate();
+        let peer = ContentPeer {
+            group_id: ProjectId::new().to_string(),
+            device_id: device.device_id(),
+            is_admin: false,
+            active_devices: vec![device.device_id()],
+        };
+        let packet = packet(&peer, &device);
+        let key = packet.operation.key();
+        let digest = format!("{:x}", Sha256::digest(packet.operation.bytes().unwrap()));
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(&dir.path().join("replay.db")).unwrap();
+        tm_storage::migrations::migrate(&store).unwrap();
+        let cursor = ArchiveCursor {
+            context: "current".into(),
+            after: 5,
+            previous: "previous".into(),
+            until: 0,
+        };
+        let queue = Queue {
+            nas_archive: Some(cursor.clone()),
+            ..Queue::default()
+        };
+        write(&store, &peer.group_id, STORE, &queue).unwrap();
+        let mut reply = Answer {
+            roster: String::new(),
+            roster_signature: vec![],
+            base: None,
+            proof: None,
+            operations: Some(vec![packet]),
+            stored: None,
+            journal: Some(vec![key.clone()]),
+            archive: None,
+        };
+        let page = ArchivePage {
+            group: peer.group_id.clone(),
+            context: "current".into(),
+            after: 0,
+            until: 1,
+            complete: true,
+            items: vec![ArchiveItem { key: key.clone(), digest, sequence: 1 }],
+            version: (1, 0),
+        };
+        let request = Exchange {
+            device: peer.device_id,
+            roster: String::new(),
+            roster_signature: vec![],
+            base: None,
+            proof: None,
+            operations: vec![],
+            known: vec![],
+            unpublished: BTreeSet::new(),
+            version: (1, 0),
+            archive: Some(cursor),
+        };
+        let ArchiveRead::Ready(delta) = read_archive_page(&store, &peer, &request, &mut reply, page).unwrap() else {
+            panic!("complete full replay must be ready");
+        };
+        assert!(delta.reset);
+        assert_eq!(delta.cursor.after, 1);
+        assert_eq!(reply.journal.unwrap(), vec![key]);
     }
 }
 
