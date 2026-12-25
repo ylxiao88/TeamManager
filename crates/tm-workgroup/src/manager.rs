@@ -185,6 +185,7 @@ pub struct Manager {
     content_connections: Mutex<HashMap<usize, (DeviceId, Connection)>>,
     background: Mutex<Option<tokio::task::JoinHandle<()>>>,
     generation: AtomicU64,
+    profile_retry: Mutex<HashMap<DeviceId, (Instant, Duration)>>,
     admin_redial: std::sync::atomic::AtomicBool,
     limits: Arc<Semaphore>,
     rate: Mutex<(i64, u32)>,
@@ -311,6 +312,7 @@ impl Manager {
             content_connections: Mutex::new(HashMap::new()),
             background: Mutex::new(None),
             generation: AtomicU64::new(0),
+            profile_retry: Mutex::default(),
             admin_redial: false.into(),
             limits: Arc::new(Semaphore::new(MAX_MEMBERS)),
             rate: Mutex::new((0, 0)),
@@ -1265,6 +1267,7 @@ impl Manager {
             let _ = task.await;
         }
         self.close_all();
+        self.profile_retry.lock().unwrap().clear();
         let ep = self.endpoint.lock().unwrap().take();
         if let Some(ep) = ep {
             ep.close().await;
@@ -1525,6 +1528,7 @@ impl Manager {
             }
             old.connection.close(0u8.into(), b"simultaneous dial");
         }
+        self.profile_retry.lock().unwrap().remove(&peer);
         sessions.insert(
             peer,
             PeerSession {
@@ -1748,6 +1752,11 @@ impl Manager {
             .lock()
             .unwrap()
             .retain(|_, session| session.connection.close_reason().is_none());
+        // The member may still have an old admin address after an upgrade.
+        // A holder of a published profile can reach back via the signed roster.
+        let recover = self.profile.lock().unwrap().needs_bootstrap_dial(
+            &s.roster.group_id, self.key.device_id() == s.roster.admin,
+        );
         let count = s.roster.members.len();
         let start = self.dial_cursor.fetch_add(11, Ordering::Relaxed) as usize % count.max(1);
         for member in s.roster.members.iter().cycle().skip(start).take(count).cloned() {
@@ -1769,14 +1778,22 @@ impl Manager {
                 member.device_id == s.roster.admin || self.key.device_id() <= member.device_id
             };
             // A signed address from a mutual peer lets both endpoints open their UDP path.
-            if !should_dial && self.discovery.lock().unwrap().addresses(&s, member.device_id).is_empty() {
+            let bootstrap = !should_dial && self.discovery.lock().unwrap().addresses(&s, member.device_id).is_empty();
+            if bootstrap && !recover {
                 continue;
             }
             {
                 let mut pending = self.dialing.lock().unwrap();
-                if pending.len() >= 12 || !pending.insert((generation, member.device_id)) {
+                if pending.len() >= 12 || pending.contains(&(generation, member.device_id)) {
                     continue;
                 }
+                if bootstrap {
+                    let retry = self.profile_retry.lock().unwrap();
+                    if retry.get(&member.device_id).is_some_and(|(at, wait)| at.elapsed() < *wait) {
+                        continue;
+                    }
+                }
+                pending.insert((generation, member.device_id));
             }
             let manager = Arc::clone(self);
             tokio::spawn(async move {
@@ -1790,18 +1807,31 @@ impl Manager {
                     || !manager.state().is_ok_and(|s| s.active_member(peer).is_some()) {
                     return;
                 }
-                if let Err(e) = manager.dial_member(member, generation, guard).await {
+                if let Err(e) = manager.dial_member(member, generation, guard, bootstrap).await {
                     manager.record_dial_error(peer, generation, e);
                 }
             });
         }
     }
-    async fn dial_member(self: &Arc<Self>, member: GroupMember, generation: u64, guard: DialGuard<'_>) -> Result<()> {
+    async fn dial_member(self: &Arc<Self>, member: GroupMember, generation: u64, guard: DialGuard<'_>, bootstrap: bool) -> Result<()> {
         let permit = self
             .limits
             .clone()
             .try_acquire_owned()
             .map_err(|_| WorkgroupError::Network("并发连接达到上限".into()))?;
+        if bootstrap {
+            // Only charge attempts that obtained a permit. Back off for offline devices.
+            let sessions = self.sessions.lock().unwrap();
+            let mut retry = self.profile_retry.lock().unwrap();
+            if self.generation.load(Ordering::SeqCst) != generation
+                || sessions.contains_key(&member.device_id)
+            {
+                return Ok(());
+            }
+            let delay = retry.get(&member.device_id)
+                .map_or(Duration::from_secs(60), |(_, wait)| (*wait * 2).min(Duration::from_secs(300)));
+            retry.insert(member.device_id, (Instant::now(), delay));
+        }
         let conn = self
             .connect(member.device_id, &member.addresses, GROUP_ALPN)
             .await?;
@@ -1822,6 +1852,11 @@ impl Manager {
         .await
         .map_err(|_| WorkgroupError::Timeout)??;
         let mut known = reply.nas_revision;
+        // On a reverse dial the first reply advertises the member's revision.
+        // Send the missing profile immediately, without waiting for a heartbeat.
+        let mut send_profile = known.is_some_and(|revision| {
+            self.profile.lock().unwrap().revision(&wire.roster.roster.group_id) > revision
+        });
         let versions = std::mem::take(&mut reply.versions);
         let edit_presence = std::mem::take(&mut reply.edit_presence);
         if let Err(e) = self
@@ -1838,11 +1873,13 @@ impl Manager {
         *self.last_error.lock().unwrap() = None;
         loop {
             tokio::select! {
+                _ = std::future::ready(()), if send_profile => {},
                 _ = conn.closed() => break,
                 change = addresses.updated() => if change.is_err() { break; },
                 change = edit_presence_changed.changed() => if change.is_err() { break; },
                 _ = tokio::time::sleep(self.config().retry_interval) => {}
             }
+            send_profile = false;
             let req = match self.wire_for_exchange(member.device_id, known) {
                 Ok(w) => w,
                 Err(_) => break,
@@ -2149,6 +2186,38 @@ mod tests {
         .await
         .unwrap();
     }
+    #[tokio::test]
+    async fn stale_admin_entry_receives_signed_nas_without_invitation() {
+        const CA: &str = "-----BEGIN CERTIFICATE-----
+MIIBSDCB76ADAgECAghUuntD7Pu4tjAKBggqhkjOPQQDAjAgMR4wHAYDVQQDExVU
+ZWFtTWFuYWdlciBUZXN0IE9ubHkwHhcNMjYxMjIwMDI1NTM5WhcNMzYxMjIxMDI1
+NTM5WjAgMR4wHAYDVQQDExVUZWFtTWFuYWdlciBUZXN0IE9ubHkwWTATBgcqhkjO
+PQIBBggqhkjOPQMBBwNCAARBLdLQ5dHxG1kk73TJUSDQnqMeQ7kLK1OmTFWUVFf0
+Y5T0shszZoRvw9q8A28g4iB2oAirOHp/5wzRNPILZazFoxMwETAPBgNVHRMBAf8E
+BTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIAblAVUZSCy7s04qDGrPLX+ABLkCfKqE
+kmwo9q1c5kfpAiEA/NO3xT+kwUb7Ul/V5qgcrqCnpFL/ZoA0bCGnGT7BFUA=
+-----END CERTIFICATE-----";
+        let a = new_admin();
+        let b = new_admin();
+        a.create("upgrade".into(), "admin".into()).await.unwrap();
+        b.join("upgrade".into(), "member".into(), a.invitation().await.unwrap()).await.unwrap();
+        b.stop().await.unwrap();
+        a.stop().await.unwrap();
+        let port = change_port(&a);
+        let service = DeviceKey::from_seed_bytes(&[23; 32]).device_id();
+        a.publish_nas_profile(Some(NasProfile {
+            service, addresses: vec![([127,0,0,1], 18761).into()], ca: CA.into(),
+        })).unwrap();
+        assert!(b.nas_profile().unwrap().is_none());
+        b.start().await.unwrap();
+        a.start().await.unwrap();
+        wait_for(&b, |_| b.nas_profile().unwrap().is_some()).await;
+        assert_eq!(b.nas_profile().unwrap().unwrap().1.unwrap().service, service);
+        assert_eq!(b.state().unwrap().active_member(a.key.device_id()).unwrap().addresses[0].port(), port);
+        a.stop().await.unwrap();
+        b.stop().await.unwrap();
+    }
+
     fn change_port(m: &Manager) -> u16 {
         let socket = std::net::UdpSocket::bind("[::1]:0").unwrap();
         let port = socket.local_addr().unwrap().port();
@@ -2299,7 +2368,7 @@ mod tests {
         let sender = admin.clone();
         let attempt = tokio::spawn(async move {
             let guard = DialGuard(&sender, generation, remote);
-            sender.dial_member(member, generation, guard).await
+            sender.dial_member(member, generation, guard, false).await
         });
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {

@@ -92,6 +92,14 @@ pub(super) struct ProfileCache {
 }
 
 impl ProfileCache {
+    pub(super) fn needs_bootstrap_dial(&self, group: &str, admin: bool) -> bool {
+        if admin {
+            self.published && self.revision(group) > 0
+        } else {
+            self.revision(group) == 0
+        }
+    }
+
     pub(super) fn revision(&self, group: &str) -> u64 {
         self.latest
             .as_ref()
