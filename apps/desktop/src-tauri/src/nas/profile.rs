@@ -108,10 +108,7 @@ impl Nas {
 }
 
 #[cfg(test)]
-#[tokio::test]
-async fn signed_profile_join_update_and_withdraw() {
-    use super::tests::workspace;
-    const CA: &str = "-----BEGIN CERTIFICATE-----
+const CA: &str = "-----BEGIN CERTIFICATE-----
 MIIBSDCB76ADAgECAghUuntD7Pu4tjAKBggqhkjOPQQDAjAgMR4wHAYDVQQDExVU
 ZWFtTWFuYWdlciBUZXN0IE9ubHkwHhcNMjYxMjIwMDI1NTM5WhcNMzYxMjIxMDI1
 NTM5WjAgMR4wHAYDVQQDExVUZWFtTWFuYWdlciBUZXN0IE9ubHkwWTATBgcqhkjO
@@ -120,6 +117,11 @@ Y5T0shszZoRvw9q8A28g4iB2oAirOHp/5wzRNPILZazFoxMwETAPBgNVHRMBAf8E
 BTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIAblAVUZSCy7s04qDGrPLX+ABLkCfKqE
 kmwo9q1c5kfpAiEA/NO3xT+kwUb7Ul/V5qgcrqCnpFL/ZoA0bCGnGT7BFUA=
 -----END CERTIFICATE-----";
+
+#[cfg(test)]
+#[tokio::test]
+async fn signed_profile_join_update_and_withdraw() {
+    use super::tests::workspace;
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let admin = workspace(a.path());
@@ -207,4 +209,114 @@ kmwo9q1c5kfpAiEA/NO3xT+kwUb7Ul/V5qgcrqCnpFL/ZoA0bCGnGT7BFUA=
     assert!(member.nas.settings().is_none());
     member.workgroup.stop().await.unwrap();
     admin.workgroup.stop().await.unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn upgrade_without_cached_profile_recovers_by_refreshing_entry() {
+    use super::tests::workspace;
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let admin = workspace(a.path());
+    let member = workspace(b.path());
+    admin
+        .workgroup
+        .create("old".into(), "admin".into())
+        .await
+        .unwrap();
+    member
+        .workgroup
+        .join_with_invitation(
+            None,
+            "member".into(),
+            admin.workgroup.invitation().await.unwrap(),
+        )
+        .await
+        .unwrap();
+    member.workgroup.stop().await.unwrap();
+    // Another already joined device will have only a peer route after the upgrade.
+    let c = tempfile::tempdir().unwrap();
+    let key = tm_identity::store::MemoryKeyProvider::new();
+    let secrets = Arc::new(tm_workgroup::MemoryGroupSecretStore::default());
+    let port = std::net::UdpSocket::bind("[::1]:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let open_peer = || {
+        AppState::bootstrap_with_group_provider(
+            &c.path().join("teammanager.db"),
+            &key,
+            secrets.clone(),
+            tm_workgroup::NetworkConfig {
+                port,
+                bind_ip: std::net::Ipv6Addr::LOCALHOST,
+                advertised_ip: Some(std::net::Ipv6Addr::LOCALHOST),
+                allow_loopback: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let peer = open_peer();
+    peer.workgroup
+        .join_with_invitation(
+            None,
+            "peer".into(),
+            admin.workgroup.invitation().await.unwrap(),
+        )
+        .await
+        .unwrap();
+    peer.workgroup.stop().await.unwrap();
+
+    let original = member.workgroup.status().unwrap().local_member_id;
+    assert!(original.is_some());
+    // Earlier builds populated only the process-local NAS settings from the binary.
+    member.nas.refresh_profile(&member).unwrap();
+    assert!(member.nas.status(&member).unwrap().endpoint.is_none());
+    let service = tm_identity::device_key::DeviceKey::from_seed_bytes(&[23; 32]).device_id();
+    admin
+        .workgroup
+        .publish_nas_profile(Some(NasProfile {
+            service,
+            addresses: vec![([127, 0, 0, 1], 18761).into()],
+            ca: CA.into(),
+        }))
+        .unwrap();
+    member
+        .workgroup
+        .refresh_entry("old".into(), admin.workgroup.invitation().await.unwrap())
+        .await
+        .unwrap();
+    member.nas.refresh_profile(&member).unwrap();
+    let status = member.nas.status(&member).unwrap();
+    assert!(status.managed && status.workspace_sync && status.device_auth);
+    assert_eq!(status.tunnel_device_id, Some(service));
+    assert_eq!(member.workgroup.status().unwrap().local_member_id, original);
+    admin.workgroup.stop().await.unwrap();
+
+    assert!(peer.workgroup.nas_profile().unwrap().is_none());
+    peer.workgroup.start().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(25), async {
+        while peer.workgroup.nas_profile().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("member should forward the signed profile without the admin");
+    peer.nas.refresh_profile(&peer).unwrap();
+    assert_eq!(
+        peer.nas.status(&peer).unwrap().tunnel_device_id,
+        Some(service)
+    );
+    member.workgroup.stop().await.unwrap();
+    peer.workgroup.stop().await.unwrap();
+    drop(peer);
+
+    // Bootstrap against the same database without a network or another invitation.
+    let reopened = open_peer();
+    reopened.nas.refresh_profile(&reopened).unwrap();
+    let restored = reopened.nas.status(&reopened).unwrap();
+    assert!(restored.managed && restored.workspace_sync && restored.device_auth);
+    assert_eq!(restored.tunnel_device_id, Some(service));
 }
